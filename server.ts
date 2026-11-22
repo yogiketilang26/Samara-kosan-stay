@@ -2532,7 +2532,7 @@ async function startServer() {
       finalInvoiceId = rpcRes.invoice_id || finalInvoiceId;
       wasAlreadyApproved = Boolean(rpcRes.already_approved);
 
-      // 4. Server-Side Email Dispatch via MailerSend (Non-blocking background)
+      // 4. Server-Side Email Dispatch via Resend (Non-blocking background)
       if (!wasAlreadyApproved) {
         const targetEmail = finalBooking.occupant_email || finalBooking.email;
         if (targetEmail && targetEmail.includes('@')) {
@@ -4349,46 +4349,46 @@ async function startServer() {
     }
   }
 
-  // Runtime overrides for MailerSend sender config (modifiable from Admin UI without server restart)
+  // Runtime overrides for Resend sender config (modifiable from Admin UI without server restart)
   const runtimeEmailConfig: {
     apiKeyOverride?: string;
     fromEmailOverride?: string;
     fromNameOverride?: string;
   } = {};
 
-  function getActiveMailerSendApiKey(): string {
-    let key = (runtimeEmailConfig.apiKeyOverride || process.env.MAILERSEND_API_KEY || '').trim();
+  function getActiveResendApiKey(): string {
+    let key = (runtimeEmailConfig.apiKeyOverride || process.env.RESEND_API_KEY || '').trim();
     if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
       key = key.slice(1, -1).trim();
     }
     return key;
   }
 
-  function getActiveMailerSendFromEmail(customFrom?: string): string {
-    const candidate = (customFrom || runtimeEmailConfig.fromEmailOverride || process.env.MAILERSEND_FROM_EMAIL || 'info@test-zkq340e73m2gd796.mlsender.net').trim();
-    return candidate || 'info@test-zkq340e73m2gd796.mlsender.net';
+  function getActiveResendFromEmail(customFrom?: string): string {
+    const candidate = (customFrom || runtimeEmailConfig.fromEmailOverride || process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev').trim();
+    return candidate || 'onboarding@resend.dev';
   }
 
-  function getActiveMailerSendFromName(customName?: string): string {
-    const candidate = (customName || runtimeEmailConfig.fromNameOverride || process.env.MAILERSEND_FROM_NAME || 'Samara Stay').trim();
+  function getActiveResendFromName(customName?: string): string {
+    const candidate = (customName || runtimeEmailConfig.fromNameOverride || process.env.RESEND_FROM_NAME || 'Samara Stay').trim();
     return candidate || 'Samara Stay';
   }
 
-  // Serialized rate-limited outbound queue for MailerSend API (prevents burst 429 & race conditions)
-  let mailerSendQueuePromise: Promise<any> = Promise.resolve();
-  let lastMailerSendCallAt = 0;
-  const MAILERSEND_MIN_INTERVAL_MS = 650;
+  // Serialized rate-limited outbound queue for Resend API (prevents burst 429 & race conditions; Resend default limit is 2 req/sec -> 550ms spacing)
+  let resendQueuePromise: Promise<any> = Promise.resolve();
+  let lastResendCallAt = 0;
+  const RESEND_MIN_INTERVAL_MS = 550;
 
-  function enqueueMailerSendTask<T>(task: () => Promise<T>): Promise<T> {
-    const run = mailerSendQueuePromise.catch(() => {}).then(async () => {
-      const elapsed = Date.now() - lastMailerSendCallAt;
-      if (elapsed < MAILERSEND_MIN_INTERVAL_MS) {
-        await new Promise((r) => setTimeout(r, MAILERSEND_MIN_INTERVAL_MS - elapsed));
+  function enqueueResendTask<T>(task: () => Promise<T>): Promise<T> {
+    const run = resendQueuePromise.catch(() => {}).then(async () => {
+      const elapsed = Date.now() - lastResendCallAt;
+      if (elapsed < RESEND_MIN_INTERVAL_MS) {
+        await new Promise((r) => setTimeout(r, RESEND_MIN_INTERVAL_MS - elapsed));
       }
-      lastMailerSendCallAt = Date.now();
+      lastResendCallAt = Date.now();
       return task();
     });
-    mailerSendQueuePromise = run.catch(() => {});
+    resendQueuePromise = run.catch(() => {});
     return run;
   }
 
@@ -4396,7 +4396,7 @@ async function startServer() {
   const orderEmailDedupCache = new Map<string, { timestamp: number; promise: Promise<any> }>();
   const ORDER_EMAIL_DEDUP_TTL_MS = 90 * 1000;
 
-  // Helper function to dynamically discover the verified domain or sender identity from MailerSend with in-memory cache (R8)
+  // Helper function to dynamically discover verified domains from Resend with in-memory cache
   const verifiedDomainCache = new Map<string, {
     resolvedEmail: string;
     candidates: string[];
@@ -4410,7 +4410,7 @@ async function startServer() {
     apiKey: string,
     fallbackEmail: string
   ): Promise<{ email: string; candidates: string[]; hasVerifiedSender: boolean; accountOwnerEmail?: string }> {
-    const cleanFallback = (fallbackEmail || 'info@samarastay.com').trim();
+    const cleanFallback = (fallbackEmail || 'onboarding@resend.dev').trim();
     const cacheKey = `${apiKey.slice(-6)}:${cleanFallback}`;
     const cached = verifiedDomainCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
@@ -4422,58 +4422,29 @@ async function startServer() {
       };
     }
 
-    const userPrefix = cleanFallback.split('@')[0] || 'info';
+    const userPrefix = cleanFallback.split('@')[0] || 'no-reply';
     const fallbackDomain = (cleanFallback.split('@')[1] || '').toLowerCase();
     const candidateSet = new Set<string>();
     let hasVerifiedSender = false;
-    let accountOwnerEmail: string | undefined = undefined;
+    let accountOwnerEmail: string | undefined = (process.env.RESEND_ADMIN_EMAIL || 'yogiketilang33@gmail.com').trim();
 
     try {
-      const [domRes, idRes, userRes] = await Promise.all([
-        fetch('https://api.mailersend.com/v1/domains', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(6000)
-        }).catch(() => null),
-        fetch('https://api.mailersend.com/v1/identities', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(6000)
-        }).catch(() => null),
-        fetch('https://api.mailersend.com/v1/users', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(5000)
-        }).catch(() => null)
-      ]);
-
-      if (userRes && userRes.status === 200) {
-        const uJson = await userRes.json().catch(() => ({}));
-        const users = Array.isArray(uJson?.data) ? uJson.data : [];
-        if (users[0]?.email) {
-          accountOwnerEmail = String(users[0].email).trim();
-        }
-      }
+      const domRes = await fetch('https://api.resend.com/domains', {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
+        },
+        signal: AbortSignal.timeout(6000)
+      }).catch(() => null);
 
       if (domRes && domRes.status === 200) {
         const json = await domRes.json().catch(() => ({}));
         const domains = Array.isArray(json?.data) ? json.data : [];
         const verifiedDomains = domains.filter(
-          (d: any) => d && d.name && (d.is_verified === true || d.is_verified === 'true' || d.is_verified === 1 || d.is_dns_active === true)
+          (d: any) => d && d.name && (d.status === 'verified' || d.is_verified === true)
         );
-        const trialDomains = domains.filter(
-          (d: any) => d && d.name && String(d.name).toLowerCase().endsWith('.mlsender.net')
-        );
-        const otherDomains = domains.filter((d: any) => d && d.name);
 
         if (verifiedDomains.length > 0) {
           hasVerifiedSender = true;
@@ -4481,55 +4452,25 @@ async function startServer() {
           if (exactDom) candidateSet.add(`${userPrefix}@${exactDom.name}`);
           for (const d of verifiedDomains) {
             candidateSet.add(`${userPrefix}@${d.name}`);
-            candidateSet.add(`info@${d.name}`);
+            candidateSet.add(`no-reply@${d.name}`);
           }
-        }
-
-        if (trialDomains.length > 0) {
-          hasVerifiedSender = true;
-          for (const d of trialDomains) {
-            candidateSet.add(`${userPrefix}@${d.name}`);
-            candidateSet.add(`info@${d.name}`);
-          }
-        }
-
-        for (const d of otherDomains) {
-          candidateSet.add(`${userPrefix}@${d.name}`);
-          candidateSet.add(`info@${d.name}`);
-        }
-      }
-
-      if (idRes && idRes.status === 200) {
-        const idJson = await idRes.json().catch(() => ({}));
-        const identities = Array.isArray(idJson?.data) ? idJson.data : [];
-        const verifiedIdentities = identities.filter(
-          (idItem: any) =>
-            idItem &&
-            idItem.email &&
-            (idItem.is_verified === true || idItem.is_verified === 'true' || idItem.is_verified === 1 || idItem.status === 'verified')
-        );
-        if (verifiedIdentities.length > 0) {
-          hasVerifiedSender = true;
-          const exactId = verifiedIdentities.find(
-            (idItem: any) => String(idItem.email).toLowerCase() === cleanFallback.toLowerCase()
-          );
-          if (exactId) candidateSet.add(exactId.email);
-          for (const idItem of verifiedIdentities) {
-            candidateSet.add(String(idItem.email).trim());
-          }
-        }
-        for (const idItem of identities) {
-          if (idItem?.email) candidateSet.add(String(idItem.email).trim());
         }
       }
     } catch (err) {
-      console.warn('[MAILERSEND DISCOVERY NOTICE] Could not query domains/identities:', err);
+      console.warn('[RESEND DISCOVERY NOTICE] Could not query domains:', err);
     }
 
-    // Always include cleanFallback so sendEmailWithRetry can test POST /v1/email directly
-    candidateSet.add(cleanFallback);
+    // Always include configured fallbackEmail and Resend's official built-in sandbox sender (onboarding@resend.dev)
+    if (cleanFallback && cleanFallback.includes('@')) {
+      candidateSet.add(cleanFallback);
+    }
+    candidateSet.add('onboarding@resend.dev');
+    if (cleanFallback.toLowerCase().endsWith('@resend.dev')) {
+      hasVerifiedSender = true;
+    }
+
     const candidates = Array.from(candidateSet).filter(Boolean);
-    const resolvedEmail = candidates[0] || cleanFallback;
+    const resolvedEmail = candidates[0] || 'onboarding@resend.dev';
 
     verifiedDomainCache.set(cacheKey, {
       resolvedEmail,
@@ -4547,28 +4488,29 @@ async function startServer() {
     return info.email;
   }
 
-  // Diagnostic Utility Function for MailerSend API verification & email queue debugging
-  async function runMailerSendDiagnostics() {
+  // Diagnostic Utility Function for Resend API verification & email queue debugging
+  async function runResendDiagnostics() {
     const timestamp = new Date().toISOString();
-    const apiKey = getActiveMailerSendApiKey();
-    const rawFromEmail = getActiveMailerSendFromEmail();
-    const rawFromName = getActiveMailerSendFromName();
+    const apiKey = getActiveResendApiKey();
+    const rawFromEmail = getActiveResendFromEmail();
+    const rawFromName = getActiveResendFromName();
 
     const credentialsCheck = {
-      apiKeyConfigured: Boolean(apiKey && apiKey !== 'YOUR_MAILERSEND_API_KEY_HERE'),
-      apiKeyMasked: apiKey && apiKey !== 'YOUR_MAILERSEND_API_KEY_HERE'
-        ? `${apiKey.slice(0, 8)}...${apiKey.slice(-4)}`
+      apiKeyConfigured: Boolean(apiKey && apiKey !== 'YOUR_RESEND_API_KEY_HERE'),
+      apiKeyMasked: apiKey && apiKey !== 'YOUR_RESEND_API_KEY_HERE'
+        ? `${apiKey.slice(0, 6)}...${apiKey.slice(-4)}`
         : 'NOT_CONFIGURED',
       fromEmail: rawFromEmail,
       fromName: rawFromName,
-      isTrialDomain: rawFromEmail.includes('mlsender.net')
+      isSandboxDomain: rawFromEmail.toLowerCase().endsWith('@resend.dev')
     };
 
     const diagnostics: any = {
       timestamp,
+      provider: 'Resend',
       environment: process.env.NODE_ENV || 'development',
       credentials: credentialsCheck,
-      accountOwner: null,
+      accountOwner: (process.env.RESEND_ADMIN_EMAIL || 'yogiketilang33@gmail.com').trim(),
       quota: null,
       connectivity: {
         status: 'pending',
@@ -4584,14 +4526,14 @@ async function startServer() {
 
     if (!credentialsCheck.apiKeyConfigured) {
       diagnostics.connectivity.status = 'failed';
-      diagnostics.connectivity.message = 'MAILERSEND_API_KEY belum dikonfigurasi.';
-      diagnostics.recommendations.push('Daftarkan MAILERSEND_API_KEY yang valid di environment variables (.env) atau lewat form Konfigurasi MailerSend.');
+      diagnostics.connectivity.message = 'RESEND_API_KEY belum dikonfigurasi.';
+      diagnostics.recommendations.push('Masukkan RESEND_API_KEY (diawali "re_...") pada form Kredensial & Identitas Pengirim di samping lalu klik "Simpan Konfigurasi Pengirim Aktif", atau set RESEND_API_KEY di environment variables (.env).');
       return diagnostics;
     }
 
     try {
-      const [domainsRes, identitiesRes, usersRes, quotaRes] = await Promise.all([
-        fetch('https://api.mailersend.com/v1/domains', {
+      const [domainsRes, emailsRes] = await Promise.all([
+        fetch('https://api.resend.com/domains', {
           method: 'GET',
           headers: {
             'Authorization': `Bearer ${apiKey}`,
@@ -4600,25 +4542,7 @@ async function startServer() {
           },
           signal: AbortSignal.timeout(7000)
         }),
-        fetch('https://api.mailersend.com/v1/identities', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(7000)
-        }).catch(() => null),
-        fetch('https://api.mailersend.com/v1/users', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(6000)
-        }).catch(() => null),
-        fetch('https://api.mailersend.com/v1/api-quota', {
+        fetch('https://api.resend.com/emails', {
           method: 'GET',
           headers: {
             'Authorization': `Bearer ${apiKey}`,
@@ -4631,44 +4555,18 @@ async function startServer() {
 
       diagnostics.connectivity.httpCode = domainsRes.status;
 
-      if (usersRes && usersRes.status === 200) {
-        const uJson = await usersRes.json().catch(() => ({}));
-        const u = Array.isArray(uJson?.data) ? uJson.data[0] : null;
-        if (u) {
-          diagnostics.accountOwner = {
-            name: [u.name, u.last_name].filter(Boolean).join(' ') || 'Admin',
-            email: u.email,
-            role: u.role
-          };
-        }
-      }
-
-      if (quotaRes && quotaRes.status === 200) {
-        diagnostics.quota = await quotaRes.json().catch(() => null);
-      }
-
-      if (identitiesRes && identitiesRes.status === 200) {
-        const idJson = await identitiesRes.json().catch(() => ({}));
-        if (Array.isArray(idJson?.data)) {
-          diagnostics.identities = idJson.data.map((i: any) => ({
-            id: i.id,
-            email: i.email,
-            name: i.name,
-            is_verified: i.is_verified ?? (i.status === 'verified')
-          }));
-        }
-      }
-
       if (domainsRes.status === 200) {
         diagnostics.connectivity.status = 'success';
-        diagnostics.connectivity.message = 'Koneksi ke MailerSend API Berhasil (HTTP 200 OK)';
+        diagnostics.connectivity.message = 'Koneksi ke Resend API Berhasil (HTTP 200 OK)';
         const domainsJson = await domainsRes.json().catch(() => ({}));
 
         if (domainsJson && Array.isArray(domainsJson.data)) {
           diagnostics.domains = domainsJson.data.map((d: any) => ({
             id: d.id,
             name: d.name,
-            is_verified: Boolean(d.is_verified || d.is_dns_active),
+            status: d.status || 'pending',
+            is_verified: d.status === 'verified',
+            region: d.region,
             created_at: d.created_at
           }));
         }
@@ -4676,65 +4574,57 @@ async function startServer() {
         const senderInfo = await resolveVerifiedSenderInfo(apiKey, rawFromEmail);
         diagnostics.resolvedSender = senderInfo.email;
 
-        if (diagnostics.domains.length === 0 && diagnostics.identities.length === 0) {
-          const ownerInfo = diagnostics.accountOwner?.email ? ` (${diagnostics.accountOwner.email})` : '';
+        const verifiedCount = diagnostics.domains.filter((d: any) => d.is_verified).length;
+        if (verifiedCount === 0) {
           diagnostics.recommendations.push(
-            `PENYEBAB EMAIL BELUM TERKIRIM (#MS42207): Akun MailerSend Anda${ownerInfo} saat ini memiliki 0 domain aktif (daftar domain kosong di MailerSend, sedangkan From Email diset ke "${rawFromEmail}").`
+            `Mode Sandbox Resend (onboarding@resend.dev) aktif: Anda dapat langsung mengirim email ke alamat pemilik akun Resend (${diagnostics.accountOwner}) tanpa perlu verifikasi domain terlebih dahulu.`
           );
           diagnostics.recommendations.push(
-            'SOLUSI CEPAT: Buka https://app.mailersend.com/domains → Aktifkan Trial Domain (*.mlsender.net) atau tambahkan domain Anda, lalu salin alamat domain tersebut ke kolom "From Email" di samping dan klik "Simpan Konfigurasi Pengirim".'
+            'Untuk mengirim email langsung ke seluruh email pelanggan luar secara bebas di Production, tambahkan dan verifikasi domain Anda di https://resend.com/domains lalu set From Email ke domain tersebut.'
           );
+        } else {
           diagnostics.recommendations.push(
-            'Setelah domain aktif di MailerSend, klik tombol "Kirim Ulang Semua Email Gagal" di tabel bawah untuk mengirim seluruh antrean email yang tertunda.'
-          );
-        } else if (credentialsCheck.isTrialDomain) {
-          diagnostics.recommendations.push(
-            `Mode Trial Domain (*.mlsender.net) aktif: MailerSend membatasi pengiriman langsung ke alamat administrator (${diagnostics.accountOwner?.email || 'email pemilik akun'}). Jika penyewa memakai email lain, sistem otomatis meneruskan salinannya ke email administrator Anda.`
+            `Domain kustom Resend telah terverifikasi (${verifiedCount} domain). Pengiriman email aktif untuk seluruh alamat penerima pelanggan.`
           );
         }
       } else {
         const errorText = await domainsRes.text();
-        diagnostics.connectivity.status = 'failed';
-        diagnostics.connectivity.message = `MailerSend API mengembalikan status HTTP ${domainsRes.status}`;
-        diagnostics.connectivity.errorDetails = errorText;
+        // Resend Sending-Only API keys return 401/403 with "restricted_api_key" on GET /domains, which is still valid for POST /emails
+        if ((domainsRes.status === 401 || domainsRes.status === 403) && (errorText.includes('restricted_api_key') || errorText.includes('only send emails'))) {
+          diagnostics.connectivity.status = 'success';
+          diagnostics.connectivity.message = '200 OK (Resend Sending-Access API Key Aktif)';
+          diagnostics.resolvedSender = rawFromEmail || 'onboarding@resend.dev';
+          diagnostics.recommendations.push(
+            'API Key Resend Anda menggunakan izin "Sending access" (khusus kirim email). Kunci ini siap digunakan untuk mengirim email transaksi via POST https://api.resend.com/emails.'
+          );
+        } else {
+          diagnostics.connectivity.status = 'failed';
+          diagnostics.connectivity.message = `Resend API mengembalikan status HTTP ${domainsRes.status}`;
+          diagnostics.connectivity.errorDetails = errorText;
 
-        if (domainsRes.status === 401) {
-          diagnostics.recommendations.push('HTTP 401 Unauthorized: Periksa kembali apakah MAILERSEND_API_KEY aktif dan tidak dicabut.');
-        } else if (domainsRes.status === 422) {
-          diagnostics.recommendations.push('HTTP 422 Unprocessable Entity: Alamat pengirim (From Email) atau domain belum sesuai di MailerSend.');
+          if (domainsRes.status === 401 || domainsRes.status === 403) {
+            diagnostics.recommendations.push('HTTP 401/403 Unauthorized: Periksa kembali apakah RESEND_API_KEY (diawali "re_...") sudah benar dan aktif di https://resend.com/api-keys.');
+          } else if (domainsRes.status === 422) {
+            diagnostics.recommendations.push('HTTP 422 Unprocessable Entity: Alamat pengirim (From Email) atau parameter belum sesuai di Resend.');
+          }
         }
       }
 
-      try {
-        const activityRes = await fetch('https://api.mailersend.com/v1/messages?limit=10', {
-          method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-            'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
-          },
-          signal: AbortSignal.timeout(6000)
-        });
-
-        if (activityRes.status === 200) {
-          const actJson = await activityRes.json().catch(() => ({}));
-          if (actJson && Array.isArray(actJson.data)) {
-            diagnostics.activityLogs = actJson.data.slice(0, 10).map((msg: any) => ({
-              id: msg.id,
-              subject: msg.subject,
-              created_at: msg.created_at,
-              status: msg.status || 'processed',
-              recipient: msg.emails ? msg.emails.map((e: any) => e.email).join(', ') : (msg.to || 'N/A')
-            }));
-          }
-        }
-      } catch (actErr: any) {
-        console.warn('[MAILERSEND DIAGNOSTICS] Failed fetching activity queue:', actErr.message || actErr);
+      if (emailsRes && emailsRes.status === 200) {
+        const actJson = await emailsRes.json().catch(() => ({}));
+        const emailList = Array.isArray(actJson?.data) ? actJson.data : [];
+        diagnostics.activityLogs = emailList.slice(0, 10).map((msg: any) => ({
+          id: msg.id,
+          subject: msg.subject,
+          created_at: msg.created_at,
+          status: msg.last_event || 'delivered',
+          recipient: Array.isArray(msg.to) ? msg.to.join(', ') : (msg.to || 'N/A')
+        }));
       }
     } catch (connErr: any) {
       diagnostics.connectivity.status = 'error';
-      diagnostics.connectivity.message = `Gagal terhubung ke server MailerSend: ${connErr.message || connErr}`;
-      diagnostics.recommendations.push('Periksa koneksi jaringan internet atau status layanan MailerSend.');
+      diagnostics.connectivity.message = `Gagal terhubung ke server Resend: ${connErr.message || connErr}`;
+      diagnostics.recommendations.push('Periksa koneksi jaringan internet atau status layanan Resend.');
     }
 
     return diagnostics;
@@ -4759,7 +4649,7 @@ async function startServer() {
       if (status === 'failed') {
         // 1. Log to activity_logs table for admin UI visibility
         await supabase.from('activity_logs').insert({
-          admin_name: 'MailerSend System',
+          admin_name: 'Resend Email System',
           action: 'EMAIL_FAILED',
           detail: `Gagal mengirim email ke ${recipient} (Subjek: "${subject}"). Alasan: ${(errorReason || '').slice(0, 250)}`,
           ip_address: '127.0.0.1'
@@ -4818,20 +4708,21 @@ async function startServer() {
   }, 30 * 60 * 1000);
   if (typeof signatureCleanupTimer.unref === 'function') signatureCleanupTimer.unref();
 
-  interface MailerSendAttachment {
+  interface ResendAttachment {
     id?: string;
+    content_id?: string;
     filename: string;
     content: string; // Base64
     disposition?: 'inline' | 'attachment';
   }
 
-  interface MailerSendPayload {
+  interface ResendPayload {
     from: { email: string; name: string };
     to: Array<{ email: string; name: string }>;
     subject: string;
     text: string;
     html: string;
-    attachments?: MailerSendAttachment[];
+    attachments?: ResendAttachment[];
   }
 
   let cachedOwnerSigBase64: string = '';
@@ -4873,9 +4764,9 @@ async function startServer() {
   async function processEmailHtmlAndSignatures(
     rawHtml: string,
     options?: { ownerSigUrl?: string; tenantSigUrl?: string }
-  ): Promise<{ html: string; attachments: MailerSendAttachment[] }> {
+  ): Promise<{ html: string; attachments: ResendAttachment[] }> {
     let html = rawHtml || '';
-    const attachments: MailerSendAttachment[] = [];
+    const attachments: ResendAttachment[] = [];
 
     // 1. Resolve & embed Owner Signature
     const hasOwnerSigTag = html.includes('alt="Tanda Tangan Owner"') ||
@@ -5041,10 +4932,10 @@ async function startServer() {
     return { html, attachments };
   }
 
-  // Core MailerSend API fetcher with serialized queue, per-order deduplication, candidate sender fallback, and exponential backoff (1s, 2s, 4s)
+  // Core Resend API fetcher with serialized queue, per-order deduplication, candidate sender fallback, and exponential backoff (1s, 2s, 4s)
   async function sendEmailWithRetry(
     apiKey: string,
-    payload: MailerSendPayload,
+    payload: ResendPayload,
     recipientEmail: string,
     subject: string,
     orderId?: string | null,
@@ -5058,14 +4949,34 @@ async function startServer() {
     if (dedupKey && !options?.skipDbLog) {
       const existing = orderEmailDedupCache.get(dedupKey);
       if (existing && Date.now() - existing.timestamp < ORDER_EMAIL_DEDUP_TTL_MS) {
-        console.log(`[MAILERSEND DEDUP] Skipping duplicate email dispatch for Order ${cleanOrderId} -> ${cleanRecipient}`);
+        console.log(`[RESEND DEDUP] Skipping duplicate email dispatch for Order ${cleanOrderId} -> ${cleanRecipient}`);
         return existing.promise;
       }
     }
 
-    const executeSend = () => enqueueMailerSendTask(async () => {
+    const buildResendRequestBody = (p: ResendPayload) => {
+      const fromHeader = p.from.name ? `${p.from.name} <${p.from.email}>` : p.from.email;
+      const toList = p.to.map((item) => item.email);
+      const resendAttachments = p.attachments && p.attachments.length > 0
+        ? p.attachments.map((att) => ({
+            filename: att.filename,
+            content: att.content,
+            ...(att.content_id || att.id ? { content_id: att.content_id || att.id } : {})
+          }))
+        : undefined;
+      return {
+        from: fromHeader,
+        to: toList,
+        subject: p.subject,
+        text: p.text,
+        html: p.html,
+        ...(resendAttachments ? { attachments: resendAttachments } : {})
+      };
+    };
+
+    const executeSend = () => enqueueResendTask(async () => {
       const senderCheck = await resolveVerifiedSenderInfo(apiKey, payload.from.email);
-      const candidates = senderCheck.candidates.length > 0 ? senderCheck.candidates : [payload.from.email];
+      const candidates = senderCheck.candidates.length > 0 ? senderCheck.candidates : [payload.from.email, 'onboarding@resend.dev'];
       payload.from.email = candidates[0];
 
       const delays = [1000, 2000, 4000];
@@ -5076,19 +4987,19 @@ async function startServer() {
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          console.log(`[MAILERSEND API] Attempt ${attempt}/${maxAttempts} sending email to: ${recipientEmail} from: ${payload.from.email} ("${subject}")`);
+          console.log(`[RESEND API] Attempt ${attempt}/${maxAttempts} sending email to: ${recipientEmail} from: ${payload.from.email} ("${subject}")`);
 
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 12000);
 
-          const res = await fetch('https://api.mailersend.com/v1/email', {
+          const res = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               'Authorization': `Bearer ${apiKey}`,
               'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
             },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(buildResendRequestBody(payload)),
             signal: controller.signal
           });
 
@@ -5098,7 +5009,7 @@ async function startServer() {
           lastResponseText = await res.text();
 
           if (res.status >= 200 && res.status < 300) {
-            console.log(`[MAILERSEND API SUCCESS] Email delivered on attempt ${attempt}. Status: ${res.status}`);
+            console.log(`[RESEND API SUCCESS] Email delivered on attempt ${attempt}. Status: ${res.status}`);
             if (!options?.skipDbLog) {
               await logEmailEventToDatabase(recipientEmail, subject, 'sent', undefined, {
                 htmlBody: payload.html,
@@ -5109,42 +5020,57 @@ async function startServer() {
             return { success: true, status: res.status, dataText: lastResponseText };
           }
 
-          // If #MS42207 (unverified from.email) and we have another discovered candidate domain/identity, try it immediately
-          if (res.status === 422 && lastResponseText.includes('#MS42207')) {
+          const lowerResp = lastResponseText.toLowerCase();
+          const isUnverifiedDomainError =
+            (res.status === 403 || res.status === 422) &&
+            (lowerResp.includes('domain is not verified') || lowerResp.includes('not verified'));
+          const isSandboxRecipientRestriction =
+            (res.status === 403 || res.status === 422) &&
+            (lowerResp.includes('you can only send testing emails to your own email address') ||
+             lowerResp.includes('only send testing emails'));
+
+          // If custom domain is not verified yet in Resend, automatically fall back to next candidate (e.g. onboarding@resend.dev)
+          if (isUnverifiedDomainError) {
             const currentIdx = candidates.indexOf(payload.from.email);
             if (currentIdx >= 0 && currentIdx + 1 < candidates.length) {
               const nextSender = candidates[currentIdx + 1];
-              console.info(`[MAILERSEND FALLBACK SENDER] Switching from ${payload.from.email} to ${nextSender} after #MS42207`);
+              console.info(`[RESEND FALLBACK SENDER] Switching from ${payload.from.email} to ${nextSender} after domain verification warning`);
               payload.from.email = nextSender;
               attempt--; // do not consume retry attempt when testing next candidate sender
               continue;
             }
           }
 
-          // If #MS42225 (Trial account recipient restriction: can only send to account administrator email),
-          // automatically forward the email to the MailerSend account owner email (e.g. yogiketilang33@gmail.com)
-          if (res.status === 422 && lastResponseText.includes('#MS42225')) {
-            const adminFallbackEmail = (senderCheck.accountOwnerEmail || process.env.MAILERSEND_ADMIN_EMAIL || 'yogiketilang33@gmail.com').trim();
+          // If Resend Sandbox (onboarding@resend.dev) restricts recipient to account owner email,
+          // automatically extract the owner email from Resend's message or use RESEND_ADMIN_EMAIL / yogiketilang33@gmail.com
+          if (isSandboxRecipientRestriction) {
+            const emailMatch = lastResponseText.match(/\(([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\)/);
+            const adminFallbackEmail = (
+              (emailMatch && emailMatch[1]) ||
+              senderCheck.accountOwnerEmail ||
+              process.env.RESEND_ADMIN_EMAIL ||
+              'yogiketilang33@gmail.com'
+            ).trim();
             if (adminFallbackEmail && adminFallbackEmail.toLowerCase() !== cleanRecipient) {
-              console.info(`[MAILERSEND TRIAL FORWARD] #MS42225 for ${recipientEmail}; forwarding copy to administrator ${adminFallbackEmail}`);
-              const forwardedPayload: MailerSendPayload = {
+              console.info(`[RESEND SANDBOX FORWARD] Sandbox recipient restriction for ${recipientEmail}; forwarding copy to administrator ${adminFallbackEmail}`);
+              const forwardedPayload: ResendPayload = {
                 ...payload,
                 to: [{ email: adminFallbackEmail, name: 'Administrator Samara Stay' }],
-                subject: `[Salinan Trial u/ ${recipientEmail}] ${payload.subject}`
+                subject: `[Salinan Sandbox u/ ${recipientEmail}] ${payload.subject}`
               };
-              const fwdRes = await fetch('https://api.mailersend.com/v1/email', {
+              const fwdRes = await fetch('https://api.resend.com/emails', {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
                   'Authorization': `Bearer ${apiKey}`,
                   'User-Agent': 'SamaraStay-App/1.0 (Node.js)'
                 },
-                body: JSON.stringify(forwardedPayload),
+                body: JSON.stringify(buildResendRequestBody(forwardedPayload)),
                 signal: AbortSignal.timeout(12000)
               }).catch(() => null);
 
               if (fwdRes && fwdRes.status >= 200 && fwdRes.status < 300) {
-                const fwdNotice = `Mode Trial MailerSend (#MS42225): Email untuk ${recipientEmail} telah diteruskan otomatis ke inbox Administrator (${adminFallbackEmail}).`;
+                const fwdNotice = `Mode Sandbox Resend (onboarding@resend.dev): Email untuk ${recipientEmail} telah diteruskan otomatis ke inbox Administrator (${adminFallbackEmail}).`;
                 if (!options?.skipDbLog) {
                   await logEmailEventToDatabase(recipientEmail, subject, 'sent', fwdNotice, {
                     htmlBody: payload.html,
@@ -5157,14 +5083,13 @@ async function startServer() {
             }
           }
 
-          // Graceful handling for #MS42207 (unverified from.email domain) or #MS42225 (trial recipient limit)
-          if (res.status === 422 && (lastResponseText.includes('#MS42207') || lastResponseText.includes('#MS42225'))) {
+          // Graceful handling when domain is unverified or sandbox recipient restriction could not be forwarded
+          if (isUnverifiedDomainError || isSandboxRecipientRestriction) {
             verifiedDomainCache.clear();
-            const ownerHint = senderCheck.accountOwnerEmail ? ` pada akun MailerSend (${senderCheck.accountOwnerEmail})` : '';
-            const friendlyNotice = lastResponseText.includes('#MS42207')
-              ? `Domain pengirim (${payload.from.email}) belum terdaftar/terverifikasi${ownerHint} (#MS42207). Aktifkan domain di https://app.mailersend.com/domains lalu klik Kirim Ulang di Panel Admin.`
-              : `Akun trial MailerSend membatasi pengiriman hanya ke alamat email administrator (#MS42225).`;
-            console.info(`[MAILERSEND NOTICE] ${friendlyNotice}`);
+            const friendlyNotice = isUnverifiedDomainError
+              ? `Domain pengirim (${payload.from.email}) belum terverifikasi di Resend. Verifikasi domain di https://resend.com/domains atau gunakan onboarding@resend.dev lalu klik Kirim Ulang di Panel Admin.`
+              : `Mode Sandbox Resend (onboarding@resend.dev) membatasi pengiriman langsung hanya ke alamat email pemilik akun Resend. Verifikasi domain Anda di https://resend.com/domains untuk mengirim ke semua pelanggan.`;
+            console.info(`[RESEND NOTICE] ${friendlyNotice}`);
             if (!options?.skipDbLog) {
               await logEmailEventToDatabase(recipientEmail, subject, 'failed', friendlyNotice, {
                 htmlBody: payload.html,
@@ -5174,7 +5099,7 @@ async function startServer() {
             }
             return {
               success: false,
-              status: 422,
+              status: res.status,
               isDomainUnverified: true,
               dataText: lastResponseText,
               error: friendlyNotice
@@ -5184,7 +5109,7 @@ async function startServer() {
           // Check if error is non-transient 4xx (except 429)
           const isTransient = res.status === 429 || res.status >= 500;
           if (!isTransient) {
-            console.info(`[MAILERSEND NOTICE] Non-retryable HTTP ${res.status}. Skipping further retries.`);
+            console.info(`[RESEND NOTICE] Non-retryable HTTP ${res.status}. Skipping further retries.`);
             lastError = `HTTP ${res.status}: ${lastResponseText}`;
             if (!options?.skipDbLog) {
               await logFailedEmailToDatabase(recipientEmail, subject, lastError, {
@@ -5196,21 +5121,21 @@ async function startServer() {
             return { success: false, status: res.status, dataText: lastResponseText, error: lastError };
           }
 
-          console.warn(`[MAILERSEND API TRANSIENT ERROR] Attempt ${attempt}/${maxAttempts} failed with status ${res.status}: ${lastResponseText}`);
+          console.warn(`[RESEND API TRANSIENT ERROR] Attempt ${attempt}/${maxAttempts} failed with status ${res.status}: ${lastResponseText}`);
           lastError = `HTTP ${res.status}: ${lastResponseText}`;
         } catch (err: any) {
-          console.warn(`[MAILERSEND API TIMEOUT/NETWORK ERROR] Attempt ${attempt}/${maxAttempts} failed: ${err.message || err}`);
+          console.warn(`[RESEND API TIMEOUT/NETWORK ERROR] Attempt ${attempt}/${maxAttempts} failed: ${err.message || err}`);
           lastError = err.message || String(err);
         }
 
         if (attempt < maxAttempts) {
           const delayMs = delays[attempt - 1] || 1000;
-          console.log(`[MAILERSEND API RETRY BACKOFF] Waiting ${delayMs}ms before attempt ${attempt + 1}...`);
+          console.log(`[RESEND API RETRY BACKOFF] Waiting ${delayMs}ms before attempt ${attempt + 1}...`);
           await new Promise(resolve => setTimeout(resolve, delayMs));
         }
       }
 
-      console.warn(`[MAILERSEND API] Could not deliver email to ${recipientEmail} after ${maxAttempts} attempts.`);
+      console.warn(`[RESEND API] Could not deliver email to ${recipientEmail} after ${maxAttempts} attempts.`);
       if (!options?.skipDbLog) {
         await logFailedEmailToDatabase(recipientEmail, subject, lastError, {
           htmlBody: payload.html,
@@ -5239,7 +5164,7 @@ async function startServer() {
     return promise;
   }
 
-  // Helper function to send email via MailerSend API with non-blocking retry & inline signatures
+  // Helper function to send email via Resend API with non-blocking retry & inline signatures
   async function sendServerEmail(
     to: string,
     subject: string,
@@ -5249,19 +5174,26 @@ async function startServer() {
   ) {
     setImmediate(async () => {
       try {
-        const apiKey = getActiveMailerSendApiKey();
-        if (!apiKey || apiKey === 'YOUR_MAILERSEND_API_KEY_HERE') {
-          console.warn('[SERVER EMAIL TRIGGER WARNING] MAILERSEND_API_KEY is not configured. Email skipped.');
+        const apiKey = getActiveResendApiKey();
+        if (!apiKey || apiKey === 'YOUR_RESEND_API_KEY_HERE') {
+          console.warn('[SERVER EMAIL TRIGGER WARNING] RESEND_API_KEY is not configured. Logging failed email to sent_emails for later retry.');
+          await logEmailEventToDatabase(
+            to,
+            subject,
+            'failed',
+            'RESEND_API_KEY belum dikonfigurasi saat transaksi terjadi. Silakan set RESEND_API_KEY lalu klik Kirim Ulang.',
+            { htmlBody: rawHtml, textBody: text, orderId: options?.orderId }
+          );
           return;
         }
 
-        const baseFromEmail = getActiveMailerSendFromEmail();
+        const baseFromEmail = getActiveResendFromEmail();
         const fromEmail = await resolveVerifiedFromEmail(apiKey, baseFromEmail);
-        const fromName = getActiveMailerSendFromName();
+        const fromName = getActiveResendFromName();
 
         const { html, attachments } = await processEmailHtmlAndSignatures(rawHtml, options);
 
-        const payload: MailerSendPayload = {
+        const payload: ResendPayload = {
           from: { email: fromEmail, name: fromName },
           to: [{ email: to, name: to.split('@')[0] }],
           subject,
@@ -5270,7 +5202,7 @@ async function startServer() {
           attachments: attachments.length > 0 ? attachments : undefined
         };
 
-        console.log('[SERVER EMAIL TRIGGER] Initiating non-blocking send with retry:', subject, 'to:', to, 'orderId:', options?.orderId || '-', 'inline attachments:', attachments.length);
+        console.log('[SERVER EMAIL TRIGGER] Initiating non-blocking Resend dispatch with retry:', subject, 'to:', to, 'orderId:', options?.orderId || '-', 'inline attachments:', attachments.length);
         await sendEmailWithRetry(apiKey, payload, to, subject, options?.orderId || null);
       } catch (err) {
         console.error('[SERVER EMAIL TRIGGER ERROR]', err);
@@ -5406,7 +5338,7 @@ async function startServer() {
         }
       }
 
-      // Send premium email notification via MailerSend
+      // Send premium email notification via Resend
       if (survey.email) {
         const subject = `[Samara Stay] Jadwal Survey Kamar Dikonfirmasi - Unit ${survey.room_number}`;
         const text = `Halo ${survey.tenant_name}, jadwal survey Anda untuk kamar Unit ${survey.room_number} telah dikonfirmasi untuk tanggal ${survey.survey_date} pukul ${survey.survey_time_slot}.`;
@@ -7795,7 +7727,7 @@ async function startServer() {
 
   // Resilient data fallback endpoint for core tables with strict security controls (R9: coupons removed from public read)
   const PUBLIC_READ_TABLES = new Set([
-    'properties', 'rooms', 'facilities', 'settings'
+    'properties', 'rooms', 'facilities', 'settings', 'nearby_amenities'
   ]);
 
   const FORBIDDEN_WITHOUT_AUTH = new Set([
@@ -8667,7 +8599,7 @@ async function startServer() {
   // DIGITAL SIGNATURE STORAGE & HOSTING API (FOR EMAILS & RECEIVING)
   // =========================================================================
 
-  // MailerSend Send Email API endpoint (rate-limited for security, strict recipient validation & anti-relay)
+  // Resend Send Email API endpoint (rate-limited for security, strict recipient validation & anti-relay)
   app.post('/api/email/send', apiRateLimiter(60000, 20), optionalAdminAuth, async (req, res) => {
     try {
       const { to, subject, text, html, fromEmail, fromName, order_id, reservation_number } = req.body;
@@ -8715,14 +8647,14 @@ async function startServer() {
         }
       }
 
-      const apiKey = getActiveMailerSendApiKey();
+      const apiKey = getActiveResendApiKey();
 
-      if (!apiKey || apiKey === 'YOUR_MAILERSEND_API_KEY_HERE') {
+      if (!apiKey || apiKey === 'YOUR_RESEND_API_KEY_HERE') {
         await logEmailEventToDatabase(
           to,
           String(subject || 'Notifikasi Samara Stay').slice(0, 150),
           'failed',
-          'MAILERSEND_API_KEY belum dikonfigurasi.',
+          'RESEND_API_KEY belum dikonfigurasi.',
           {
             htmlBody: typeof html === 'string' ? html : undefined,
             textBody: typeof text === 'string' ? text : undefined,
@@ -8733,14 +8665,14 @@ async function startServer() {
           success: false,
           emailSent: false,
           status: 'failed',
-          message: 'Gagal mengirim email. MAILERSEND_API_KEY belum dikonfigurasi.'
+          message: 'Gagal mengirim email. RESEND_API_KEY belum dikonfigurasi. Silakan masukkan RESEND_API_KEY di menu Admin → Integrasi Email (Resend) atau file .env.'
         });
       }
 
       // Prevent unauthenticated callers from spoofing sender headers
-      const baseFromEmail = getActiveMailerSendFromEmail(req.authProfile ? fromEmail : undefined);
+      const baseFromEmail = getActiveResendFromEmail(req.authProfile ? fromEmail : undefined);
       const resolvedFromEmail = await resolveVerifiedFromEmail(apiKey, baseFromEmail);
-      const resolvedFromName = getActiveMailerSendFromName(req.authProfile ? fromName : undefined);
+      const resolvedFromName = getActiveResendFromName(req.authProfile ? fromName : undefined);
 
       const cleanSubject = String(subject || 'Notifikasi Samara Stay').slice(0, 150);
       let rawHtml = String(html || `<p>${text || 'Ini adalah notifikasi penting dari Samara Stay.'}</p>`).slice(0, 100000);
@@ -8759,7 +8691,7 @@ async function startServer() {
       }
       const { html: processedHtml, attachments } = await processEmailHtmlAndSignatures(rawHtml);
 
-      const payload: MailerSendPayload = {
+      const payload: ResendPayload = {
         from: { email: resolvedFromEmail, name: resolvedFromName },
         to: [{ email: to, name: to.split('@')[0].slice(0, 50) }],
         subject: cleanSubject,
@@ -8768,13 +8700,13 @@ async function startServer() {
         attachments: attachments.length > 0 ? attachments : undefined
       };
 
-      console.log('[API MAILERSEND] Dispatching email with retry policy to:', to, 'Subject:', payload.subject, 'inline attachments:', attachments.length);
+      console.log('[API RESEND] Dispatching email with retry policy to:', to, 'Subject:', payload.subject, 'inline attachments:', attachments.length);
 
       const result = await sendEmailWithRetry(apiKey, payload, to, payload.subject, orderRef || null);
 
       if (!result.success) {
         if (result.isDomainUnverified) {
-          // R20.1: NEVER report "email terkirim" (success: true) when MailerSend rejects with #MS42207.
+          // R20.1: NEVER report "email terkirim" (success: true) when Resend rejects due to unverified domain.
           // Always record status='failed' in sent_emails (done inside sendEmailWithRetry) and return success: false, emailSent: false.
           return res.status(200).json({
             success: false,
@@ -8782,8 +8714,8 @@ async function startServer() {
             status: 'failed',
             archived_in_db: true,
             can_retry_from_admin: true,
-            warning_code: 'MS42207_DOMAIN_UNVERIFIED',
-            message: result.error || 'Pengiriman email GAGAL (#MS42207: domain pengirim belum terverifikasi di MailerSend). Email telah dicatat dengan status FAILED di log email dan dapat dikirim ulang dari panel Admin setelah domain diverifikasi.',
+            warning_code: 'RESEND_DOMAIN_UNVERIFIED',
+            message: result.error || 'Pengiriman email GAGAL (domain pengirim belum terverifikasi di Resend). Email telah dicatat dengan status FAILED di log email dan dapat dikirim ulang dari panel Admin setelah domain diverifikasi.',
             details: result.dataText || result.error
           });
         }
@@ -8793,7 +8725,7 @@ async function startServer() {
           emailSent: false,
           status: 'failed',
           httpStatus: result.status || 500,
-          message: 'Gagal mengirim email via MailerSend API.',
+          message: 'Gagal mengirim email via Resend API.',
           details: result.dataText || result.error || 'Terjadi kesalahan pengiriman'
         });
       }
@@ -8811,11 +8743,11 @@ async function startServer() {
         success: true,
         emailSent: true,
         status: 'sent',
-        message: 'Email berhasil terkirim via MailerSend!',
+        message: 'Email berhasil terkirim via Resend!',
         details: parsedDetails
       });
     } catch (err: any) {
-      console.error('[API MAILERSEND ERROR]', err);
+      console.error('[API RESEND ERROR]', err);
       return res.status(500).json({
         success: false,
         emailSent: false,
@@ -8826,11 +8758,11 @@ async function startServer() {
     }
   });
 
-  // MailerSend Live Diagnostics & Runtime Sender Configuration Endpoints
+  // Resend Live Diagnostics & Runtime Sender Configuration Endpoints
   app.get('/api/email/diagnostics', optionalAdminAuth, apiRateLimiter(60000, 30), async (_req, res) => {
     try {
-      const diagnostics = await runMailerSendDiagnostics();
-      const ok = diagnostics.connectivity?.status === 'success' && (diagnostics.domains?.length > 0 || diagnostics.identities?.length > 0);
+      const diagnostics = await runResendDiagnostics();
+      const ok = diagnostics.connectivity?.status === 'success';
       return res.status(200).json({
         success: ok,
         diagnostics
@@ -8838,7 +8770,7 @@ async function startServer() {
     } catch (err: any) {
       return res.status(500).json({
         success: false,
-        error: err?.message || 'Gagal menjalankan diagnostik MailerSend.'
+        error: err?.message || 'Gagal menjalankan diagnostik Resend.'
       });
     }
   });
@@ -8848,36 +8780,36 @@ async function startServer() {
       const { fromEmail, fromName, apiKey } = req.body || {};
       if (typeof fromEmail === 'string' && fromEmail.trim().includes('@')) {
         runtimeEmailConfig.fromEmailOverride = fromEmail.trim();
-        process.env.MAILERSEND_FROM_EMAIL = fromEmail.trim();
+        process.env.RESEND_FROM_EMAIL = fromEmail.trim();
       }
       if (typeof fromName === 'string' && fromName.trim()) {
         runtimeEmailConfig.fromNameOverride = fromName.trim();
-        process.env.MAILERSEND_FROM_NAME = fromName.trim();
+        process.env.RESEND_FROM_NAME = fromName.trim();
       }
       if (typeof apiKey === 'string' && apiKey.trim() && !apiKey.includes('---')) {
         runtimeEmailConfig.apiKeyOverride = apiKey.trim();
-        process.env.MAILERSEND_API_KEY = apiKey.trim();
+        process.env.RESEND_API_KEY = apiKey.trim();
       }
       verifiedDomainCache.clear();
-      const diagnostics = await runMailerSendDiagnostics();
+      const diagnostics = await runResendDiagnostics();
       return res.status(200).json({
         success: true,
-        message: 'Konfigurasi pengirim MailerSend berhasil diperbarui secara real-time.',
-        fromEmail: getActiveMailerSendFromEmail(),
-        fromName: getActiveMailerSendFromName(),
+        message: 'Konfigurasi pengirim Resend berhasil diperbarui secara real-time.',
+        fromEmail: getActiveResendFromEmail(),
+        fromName: getActiveResendFromName(),
         diagnostics
       });
     } catch (err: any) {
       return res.status(500).json({
         success: false,
-        message: err?.message || 'Gagal menyimpan konfigurasi MailerSend.'
+        message: err?.message || 'Gagal menyimpan konfigurasi Resend.'
       });
     }
   });
 
   // =========================================================================
   // R20.1: ADMIN SENT EMAILS LOG & RETRY FAILED EMAILS ENDPOINT
-  // Allows Admin/Owner to view `sent_emails` and retry failed emails (#MS42207 or transient errors)
+  // Allows Admin/Owner to view `sent_emails` and retry failed emails via Resend
   // =========================================================================
   app.get('/api/admin/emails', requireAdminAuth, apiRateLimiter(60000, 60), async (req, res) => {
     try {
@@ -8948,19 +8880,19 @@ async function startServer() {
         return res.status(400).json({ success: false, message: 'Alamat penerima pada log email tidak valid.' });
       }
 
-      const apiKey = getActiveMailerSendApiKey();
-      if (!apiKey || apiKey === 'YOUR_MAILERSEND_API_KEY_HERE') {
-        return res.status(400).json({ success: false, message: 'MAILERSEND_API_KEY belum dikonfigurasi di server.' });
+      const apiKey = getActiveResendApiKey();
+      if (!apiKey || apiKey === 'YOUR_RESEND_API_KEY_HERE') {
+        return res.status(400).json({ success: false, message: 'RESEND_API_KEY belum dikonfigurasi di server. Masukkan RESEND_API_KEY pada panel Kredensial Resend di atas.' });
       }
 
-      const baseFromEmail = getActiveMailerSendFromEmail();
+      const baseFromEmail = getActiveResendFromEmail();
       const resolvedFromEmail = await resolveVerifiedFromEmail(apiKey, baseFromEmail);
-      const resolvedFromName = getActiveMailerSendFromName();
+      const resolvedFromName = getActiveResendFromName();
 
       const rawHtml = emailRecord.html_body || emailRecord.body || `<p>${emailRecord.text_body || emailRecord.subject || 'Notifikasi Samara Stay'}</p>`;
       const { html: processedHtml, attachments } = await processEmailHtmlAndSignatures(rawHtml);
 
-      const payload: MailerSendPayload = {
+      const payload: ResendPayload = {
         from: { email: resolvedFromEmail, name: resolvedFromName },
         to: [{ email: targetRecipient, name: targetRecipient.split('@')[0].slice(0, 50) }],
         subject: String(emailRecord.subject || 'Notifikasi Samara Stay').slice(0, 150),
@@ -9010,7 +8942,7 @@ async function startServer() {
           status: 'failed',
           retry_count: nextRetryCount,
           message: retryRes.isDomainUnverified
-            ? (retryRes.error || 'Pengiriman ulang gagal (#MS42207: Domain pengirim belum diverifikasi di MailerSend).')
+            ? (retryRes.error || 'Pengiriman ulang gagal (Domain pengirim belum diverifikasi di Resend).')
             : (retryRes.error || 'Pengiriman ulang gagal.'),
           details: retryRes.dataText || retryRes.error
         });
@@ -9021,7 +8953,7 @@ async function startServer() {
         emailSent: true,
         status: 'sent',
         retry_count: nextRetryCount,
-        message: `Email ke ${targetRecipient} berhasil dikirim ulang.`
+        message: `Email ke ${targetRecipient} berhasil dikirim ulang via Resend.`
       });
     } catch (err: any) {
       return res.status(500).json({
@@ -9055,10 +8987,13 @@ async function startServer() {
         return res.status(200).json({ success: true, sentCount: 0, failedCount: 0, message: 'Tidak ada antrean email berstatus failed.' });
       }
 
-      const apiKey = getActiveMailerSendApiKey();
-      const baseFromEmail = getActiveMailerSendFromEmail();
+      const apiKey = getActiveResendApiKey();
+      if (!apiKey || apiKey === 'YOUR_RESEND_API_KEY_HERE') {
+        return res.status(400).json({ success: false, message: 'RESEND_API_KEY belum dikonfigurasi di server. Masukkan RESEND_API_KEY pada panel Kredensial Resend terlebih dahulu.' });
+      }
+      const baseFromEmail = getActiveResendFromEmail();
       const resolvedFromEmail = await resolveVerifiedFromEmail(apiKey, baseFromEmail);
-      const resolvedFromName = getActiveMailerSendFromName();
+      const resolvedFromName = getActiveResendFromName();
 
       let sentCount = 0;
       let failedCount = 0;
@@ -9071,7 +9006,7 @@ async function startServer() {
         const rawHtml = row.html_body || row.body || `<p>${row.text_body || row.subject || 'Notifikasi Samara Stay'}</p>`;
         const { html: processedHtml, attachments } = await processEmailHtmlAndSignatures(rawHtml);
 
-        const payload: MailerSendPayload = {
+        const payload: ResendPayload = {
           from: { email: resolvedFromEmail, name: resolvedFromName },
           to: [{ email: targetRecipient, name: targetRecipient.split('@')[0].slice(0, 50) }],
           subject: String(row.subject || 'Notifikasi Samara Stay').slice(0, 150),
@@ -9096,7 +9031,7 @@ async function startServer() {
         } else {
           failedCount++;
           lastErrorMsg = r.error || lastErrorMsg;
-          // Stop batch early if domain itself is still unverified (#MS42207)
+          // Stop batch early if domain itself is still unverified
           if (r.isDomainUnverified) break;
         }
       }
@@ -9107,8 +9042,8 @@ async function startServer() {
         sentCount,
         failedCount,
         message: sentCount > 0
-          ? `Berhasil mengirim ulang ${sentCount} email.`
-          : `Pengiriman ulang belum berhasil: ${lastErrorMsg || 'Periksa verifikasi domain di MailerSend.'}`
+          ? `Berhasil mengirim ulang ${sentCount} email via Resend.`
+          : `Pengiriman ulang belum berhasil: ${lastErrorMsg || 'Periksa RESEND_API_KEY dan verifikasi domain di Resend.'}`
       });
     } catch (err: any) {
       return res.status(500).json({ success: false, message: err?.message || 'Gagal mengirim ulang antrean email.' });
@@ -11021,7 +10956,7 @@ async function startServer() {
         coa_health: coaHealth
       },
       midtrans_configured: Boolean(process.env.MIDTRANS_SERVER_KEY && process.env.MIDTRANS_SERVER_KEY !== 'YOUR_MIDTRANS_SERVER_KEY_HERE'),
-      mailersend_configured: Boolean(process.env.MAILERSEND_API_KEY && process.env.MAILERSEND_API_KEY !== 'YOUR_MAILERSEND_API_KEY_HERE')
+      resend_configured: Boolean(getActiveResendApiKey() && getActiveResendApiKey() !== 'YOUR_RESEND_API_KEY_HERE')
     });
   });
 
@@ -11102,10 +11037,10 @@ async function startServer() {
       );
     }
 
-    const fromEmail = (process.env.MAILERSEND_FROM_EMAIL || '').trim();
-    if (!fromEmail || fromEmail.endsWith('.mlsender.net') || fromEmail.includes('example.com') || !fromEmail.includes('@')) {
+    const fromEmail = (process.env.RESEND_FROM_EMAIL || '').trim();
+    if (!fromEmail || fromEmail.endsWith('@resend.dev') || fromEmail.includes('example.com') || !fromEmail.includes('@')) {
       warnings.push(
-        '[BOOT CHECK R20 - MAILERSEND DOMAIN] MAILERSEND_FROM_EMAIL kosong atau masih menggunakan domain trial/unverified. Verifikasi domain (SPF/DKIM) di MailerSend agar tidak terkena #MS42207.'
+        '[BOOT CHECK R20 - RESEND DOMAIN] RESEND_FROM_EMAIL kosong atau masih menggunakan domain sandbox (onboarding@resend.dev). Verifikasi domain (SPF/DKIM) di Resend (https://resend.com/domains) saat rilis produksi.'
       );
     }
 

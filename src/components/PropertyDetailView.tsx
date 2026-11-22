@@ -7,7 +7,7 @@ import {
   ChevronRight, MapPinned, Compass, Grid, UploadCloud, ExternalLink,
   Building2
 } from 'lucide-react';
-import { Property, Room, StandardFacility } from '../types';
+import { Property, Room, StandardFacility, NearbyAmenity } from '../types';
 import { database, normalizeFacilityList, inferFacilityIcon } from '../lib/supabase';
 import { DEFAULT_FACILITIES } from '../data/fallbackData';
 import { PropertyNearbyPlaces } from './property/PropertyNearbyPlaces';
@@ -140,13 +140,22 @@ export const findPropertyByUrlParam = (param: string, properties: Property[]): P
   });
 };
 
-// Interactive Detail Map Component for selected property branch
-export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: () => void }> = ({
+// Interactive Detail Map Component for selected property branch + 0m-2km nearby facilities
+export const PropertyDetailMap: React.FC<{
+  property: Property;
+  onOpenFullMap?: () => void;
+  amenities?: NearbyAmenity[];
+  selectedAmenity?: NearbyAmenity | null;
+}> = ({
   property,
-  onOpenFullMap
+  onOpenFullMap,
+  amenities = [],
+  selectedAmenity = null
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const amenityLayerRef = useRef<L.LayerGroup | null>(null);
+  const amenityMarkersRef = useRef<Record<string, L.Marker>>({});
   const [, setTileError] = useState(false);
 
   const coords = sanitizePropertyCoordinates(property);
@@ -164,14 +173,27 @@ export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: (
         console.warn('Cleanup leaflet map error:', e);
       }
       mapRef.current = null;
+      amenityLayerRef.current = null;
+      amenityMarkersRef.current = {};
     }
 
     const map = L.map(containerRef.current, {
       zoomControl: true,
       scrollWheelZoom: false
-    }).setView([lat, lng], 16);
+    }).setView([lat, lng], 15);
 
     createGoogleMapsRoadmapLayer({}, (hasError) => setTileError(hasError)).addTo(map);
+
+    // 2km radius boundary circle around the kosan
+    L.circle([lat, lng], {
+      radius: 2000,
+      color: '#2E6F40',
+      weight: 1.5,
+      opacity: 0.7,
+      fillColor: '#2E6F40',
+      fillOpacity: 0.06,
+      dashArray: '5, 5'
+    }).addTo(map);
 
     const customIcon = L.divIcon({
       className: 'custom-leaflet-detail-marker',
@@ -187,7 +209,7 @@ export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: (
       iconAnchor: [60, 25]
     });
 
-    const marker = L.marker([lat, lng], { icon: customIcon }).addTo(map);
+    const marker = L.marker([lat, lng], { icon: customIcon, zIndexOffset: 1000 }).addTo(map);
 
     const popupHtml = `
       <div style="font-family: system-ui, -apple-system, sans-serif; padding: 4px; max-width: 230px;">
@@ -203,6 +225,7 @@ export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: (
     `;
     marker.bindPopup(popupHtml).openPopup();
 
+    amenityLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
     let resizeObserver: ResizeObserver | null = null;
@@ -236,9 +259,84 @@ export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: (
           mapRef.current.remove();
         } catch (e) {}
         mapRef.current = null;
+        amenityLayerRef.current = null;
+        amenityMarkersRef.current = {};
       }
     };
   }, [property.id, lat, lng, property.name, property.address, hasValid]);
+
+  // Render nearby 0m-2km facility pins on the detail map
+  useEffect(() => {
+    const layer = amenityLayerRef.current;
+    if (!layer || !hasValid) return;
+
+    layer.clearLayers();
+    amenityMarkersRef.current = {};
+
+    amenities.forEach((amenity) => {
+      if (!isValidCoordinate(amenity.lat, amenity.lng)) return;
+
+      let emoji = '📍';
+      if (amenity.category === 'dining') emoji = '☕';
+      else if (amenity.category === 'shopping') emoji = '🛍️';
+      else if (amenity.category === 'healthcare') emoji = '🏥';
+      else if (amenity.category === 'education') emoji = '🎓';
+      else if (amenity.category === 'transit') emoji = '🚆';
+      else if (amenity.category === 'worship') emoji = '🕌';
+
+      const distLabel =
+        amenity.distanceMeters < 1000
+          ? `${amenity.distanceMeters}m`
+          : `${(amenity.distanceMeters / 1000).toFixed(2)}km`;
+
+      const amenIcon = L.divIcon({
+        className: 'custom-detail-amenity-marker',
+        html: `
+          <div class="flex flex-col items-center cursor-pointer">
+            <div class="px-2 py-0.5 rounded-lg shadow-md border bg-white text-[#1E293B] border-slate-300 flex items-center gap-1 whitespace-nowrap">
+              <span class="text-[10px]">${emoji}</span>
+              <span class="text-[9px] font-bold max-w-[110px] truncate">${amenity.name}</span>
+              <span class="text-[8px] font-mono font-extrabold text-[#2E6F40] bg-emerald-50 px-1 rounded">${distLabel}</span>
+            </div>
+          </div>
+        `,
+        iconSize: [140, 28],
+        iconAnchor: [70, 14]
+      });
+
+      const m = L.marker([amenity.lat, amenity.lng], { icon: amenIcon, zIndexOffset: 400 }).addTo(layer);
+      const amenPopup = `
+        <div style="font-family: system-ui, -apple-system, sans-serif; padding: 4px; max-width: 230px;">
+          <div style="font-size: 9px; font-weight: 800; color: #2E6F40; text-transform: uppercase; margin-bottom: 2px;">${emoji} Jarak Riil: ${distLabel}</div>
+          <strong style="font-size: 11px; color: #1e293b; display: block; margin-bottom: 2px;">${amenity.name}</strong>
+          <p style="font-size: 10px; color: #64748B; margin: 0 0 4px 0; line-height: 1.3;">${amenity.description || amenity.address || ''}</p>
+          <div style="font-size: 9px; color: #475569; margin-bottom: 6px;">🚶 ~${amenity.walkingTimeMinutes} mnt jalan kaki • 🛵 ~${amenity.drivingTimeMinutes || 1} mnt motor</div>
+          <div style="display: flex; gap: 8px; padding-top: 4px; border-top: 1px solid #f1f5f9;">
+            <a href="${getGoogleMapsSearchUrl(amenity.lat, amenity.lng)}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; font-weight: 700; color: #2E6F40; text-decoration: underline;">Titik Maps ↗</a>
+            <a href="${getGoogleMapsDirectionsUrl(amenity.lat, amenity.lng, lat, lng)}" target="_blank" rel="noopener noreferrer" style="font-size: 10px; font-weight: 700; color: #0284c7; text-decoration: underline;">Rute dari Kos ↗</a>
+          </div>
+        </div>
+      `;
+      m.bindPopup(amenPopup);
+      amenityMarkersRef.current[amenity.id] = m;
+    });
+  }, [amenities, hasValid, lat, lng]);
+
+  // Pan and open popup when user clicks a facility in PropertyNearbyPlaces
+  useEffect(() => {
+    if (!selectedAmenity || !mapRef.current) return;
+    if (!isValidCoordinate(selectedAmenity.lat, selectedAmenity.lng)) return;
+
+    mapRef.current.flyTo([selectedAmenity.lat, selectedAmenity.lng], 17, { duration: 0.8 });
+    const targetMarker = amenityMarkersRef.current[selectedAmenity.id];
+    if (targetMarker) {
+      setTimeout(() => {
+        try {
+          targetMarker.openPopup();
+        } catch (e) {}
+      }, 450);
+    }
+  }, [selectedAmenity]);
 
   if (!hasValid) {
     return (
@@ -309,8 +407,8 @@ export const PropertyDetailMap: React.FC<{ property: Property; onOpenFullMap?: (
         </div>
       </div>
 
-      <div className="w-full h-44 rounded-xl overflow-hidden relative border border-[#E2E8F0] z-10 bg-slate-100">
-        <div ref={containerRef} className="w-full h-full min-h-[160px] absolute inset-0 z-10" />
+      <div className="w-full h-80 sm:h-96 rounded-xl overflow-hidden relative border border-[#E2E8F0] z-10 bg-slate-100">
+        <div ref={containerRef} className="w-full h-full min-h-[300px] absolute inset-0 z-10" />
       </div>
 
       <div className="bg-[#F8FAFC] border border-[#E2E8F0] p-2.5 rounded-xl text-[10px] leading-relaxed text-[#64748B] flex items-start gap-1.5">
@@ -378,6 +476,8 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
   const [detailRoomTab, setDetailRoomTab] = useState<'all' | 'available' | 'occupied'>('all');
   const [detailRoomFloor, setDetailRoomFloor] = useState<number | 'all'>('all');
   const [detailRoomType, setDetailRoomType] = useState<'all' | 'Standard' | 'Deluxe' | 'Premium' | 'Premium Plus'>('all');
+  const [loadedNearbyAmenities, setLoadedNearbyAmenities] = useState<NearbyAmenity[]>([]);
+  const [selectedDetailAmenity, setSelectedDetailAmenity] = useState<NearbyAmenity | null>(null);
 
   const allProperties =
     propertiesFromParent && propertiesFromParent.length > 0 ? propertiesFromParent : internalProperties;
@@ -445,6 +545,7 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
     setDetailRoomTab('all');
     setDetailRoomFloor('all');
     setDetailRoomType('all');
+    setSelectedDetailAmenity(null);
   }, [resolvedProperty?.id]);
 
   const isRoomAvailable = (r: Room): boolean => {
@@ -772,315 +873,13 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
               </button>
             )}
 
+            <p className="text-xs font-semibold text-[#3A444D] tabular-nums">
+              Sisa kamar tersedia {availableRoomsList.length} dari {propertyRooms.length} kamar
+            </p>
+
             <p className="text-[10px] text-[#64748B] font-medium">
               Lihat semua tipe & harga kamar tersedia di {renamedCategoryLabel}
             </p>
-          </div>
-
-          {/* DAFTAR KAMAR & KETERSEDIAAN UNIT LANGSUNG TERPADU (AVAILABLE ROOMS) */}
-          <div className="bg-white border border-[#E2E8F0] p-6 sm:p-7 rounded-[24px] space-y-6 shadow-xs text-left">
-            {/* Header Section */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#F1F5F9] pb-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="w-1.5 h-4 bg-[#2E6F40] rounded-full"></span>
-                  <h3 className="text-sm sm:text-base font-black text-[#3A444D] uppercase tracking-tight font-display">
-                    Daftar Kamar & Ketersediaan Unit ({renamedCategoryLabel})
-                  </h3>
-                </div>
-                <p className="text-[11px] text-[#64748B] font-medium mt-1">
-                  Data ketersediaan kamar tersinkronisasi otomatis dengan database Supabase. Unit tanpa perpanjangan kontrak otomatis kembali tersedia.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="px-3 py-1 rounded-full text-[10px] font-extrabold uppercase font-mono bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  {availableRoomsList.length} Unit Tersedia
-                </span>
-                <span className="px-2.5 py-1 rounded-full text-[10px] font-bold font-mono bg-slate-100 text-slate-600 border border-slate-200">
-                  {propertyRooms.length} Total
-                </span>
-              </div>
-            </div>
-
-            {/* Filter Tabs, Category & Floor Selection */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Tabs */}
-                <div className="flex flex-wrap gap-1.5 bg-[#F8FAFC] p-1 rounded-xl border border-[#E2E8F0]">
-                  <button
-                    type="button"
-                    onClick={() => setDetailRoomTab('all')}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                      detailRoomTab === 'all'
-                        ? 'bg-[#2E6F40] text-white shadow-2xs'
-                        : 'text-[#64748B] hover:text-[#1E293B]'
-                    }`}
-                  >
-                    Semua Unit ({propertyRooms.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetailRoomTab('available')}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      detailRoomTab === 'available'
-                        ? 'bg-[#2E6F40] text-white shadow-2xs'
-                        : 'text-emerald-700 hover:text-emerald-800'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    Tersedia ({availableRoomsList.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetailRoomTab('occupied')}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                      detailRoomTab === 'occupied'
-                        ? 'bg-[#2E6F40] text-white shadow-2xs'
-                        : 'text-[#64748B] hover:text-[#1E293B]'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-                    Terisi ({occupiedRoomsList.length})
-                  </button>
-                </div>
-
-                {/* Floor Filter */}
-                {floors.length > 1 && (
-                  <div className="flex items-center gap-1.5 text-[11px]">
-                    <span className="text-[#64748B] font-medium">Lantai:</span>
-                    <select
-                      value={detailRoomFloor}
-                      onChange={(e) =>
-                        setDetailRoomFloor(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                      }
-                      className="bg-white border border-[#E2E8F0] rounded-lg px-2.5 py-1 text-xs font-semibold text-[#3A444D] focus:outline-none focus:border-[#2E6F40] cursor-pointer"
-                    >
-                      <option value="all">Semua Lantai</option>
-                      {floors.map((f) => (
-                        <option key={f} value={f}>
-                          Lantai {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {/* Room Category Pills (Standard, Deluxe, Premium, Premium Plus) */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-mono mr-1">
-                  Kategori Kamar:
-                </span>
-                {(['all', 'Standard', 'Deluxe', 'Premium', 'Premium Plus'] as const).map((cat) => {
-                  const isActive = detailRoomType === cat;
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setDetailRoomType(cat)}
-                      className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border flex items-center gap-1 ${
-                        isActive
-                          ? cat === 'Premium Plus'
-                            ? 'bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 border-amber-400 shadow-2xs'
-                            : 'bg-[#2E6F40] text-white border-[#2E6F40] shadow-2xs'
-                          : 'bg-[#F8FAFC] text-[#64748B] border-[#E2E8F0] hover:border-[#2E6F40] hover:text-[#2E6F40]'
-                      }`}
-                    >
-                      {cat === 'Premium Plus' && (
-                        <Sparkles size={10} className={isActive ? 'text-slate-950' : 'text-amber-500'} />
-                      )}
-                      <span>{cat === 'all' ? 'Semua Kategori' : cat}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Rooms Grid */}
-            {displayRooms.length > 0 ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {displayRooms.map((r) => {
-                  const isAvail = isRoomAvailable(r);
-                  const isSelected = activeRoom?.id === r.id;
-
-                  return (
-                    <div
-                      key={r.id}
-                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3.5 transition-all duration-300 ${
-                        !isAvail
-                          ? 'bg-[#F8FAFC]/60 border-[#E2E8F0] opacity-75'
-                          : isSelected
-                            ? 'border-[#2E6F40] bg-[#2E6F40]/5 shadow-sm ring-1 ring-[#2E6F40]/30'
-                            : 'border-[#E2E8F0] bg-white hover:border-[#2E6F40] hover:shadow-sm'
-                      }`}
-                    >
-                      <div className="space-y-3">
-                        {/* Room Photo */}
-                        <div
-                          className="w-full h-40 rounded-xl overflow-hidden bg-slate-900 border border-[#E2E8F0] relative group cursor-pointer"
-                          onClick={() => onInspectRoomDetail && onInspectRoomDetail(r)}
-                          title="Klik untuk melihat foto & galeri unit ini"
-                        >
-                          <img
-                            src={
-                              r.image_url ||
-                              'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=800&q=80'
-                            }
-                            alt={`Kamar ${r.room_number}`}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                'https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=800&q=80';
-                            }}
-                          />
-                          <div className="absolute top-2 left-2 bg-black/75 px-2 py-0.5 rounded text-[8px] font-bold text-white tracking-wide uppercase">
-                            LANTAI {r.floor}
-                          </div>
-                          <div className="absolute bottom-2 right-2 bg-black/80 px-2 py-0.5 rounded text-[9px] font-semibold text-white">
-                            {r.size_sqm || 16} m²
-                          </div>
-                          <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                            <span className="text-[10px] text-white font-bold bg-black/70 px-2.5 py-1 rounded-lg">
-                              Lihat Galeri Foto
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Room Title & Status */}
-                        <div className="space-y-1">
-                          <div className="flex justify-between items-start">
-                            <div className="font-extrabold text-[#3A444D] text-sm font-display flex items-center gap-1.5 flex-wrap">
-                              Unit {r.room_number}
-                              <span
-                                className={`text-[8px] font-extrabold px-2 py-0.5 rounded font-sans uppercase border ${
-                                  r.room_type === 'Premium Plus'
-                                    ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 text-amber-800 border-amber-400'
-                                    : r.room_type === 'Premium'
-                                      ? 'bg-teal-50 text-teal-700 border-teal-200'
-                                      : 'text-[#2E6F40] bg-[#2E6F40]/10 border-[#2E6F40]/20'
-                                }`}
-                              >
-                                {r.room_type || 'Standard'}
-                              </span>
-                              {(r.is_airbnb_enabled || r.airbnb_url || resolvedProperty.is_airbnb_enabled || resolvedProperty.airbnb_url) && (
-                                <span className="px-2 py-0.5 rounded-md text-[8px] font-extrabold uppercase font-mono border bg-[#FFF8F9] text-[#FF385C] border-[#FF385C]/30">
-                                  Airbnb
-                                </span>
-                              )}
-                            </div>
-
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase font-mono border flex items-center gap-1 ${
-                                isAvail
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                  : 'bg-slate-100 text-slate-600 border-slate-200'
-                              }`}
-                            >
-                              {isAvail ? (
-                                <>
-                                  <CheckCircle size={10} className="text-emerald-600" />
-                                  Tersedia
-                                </>
-                              ) : (
-                                'Terisi'
-                              )}
-                            </span>
-                          </div>
-
-                          {/* Facilities */}
-                          {(() => {
-                            const unitFacilities = normalizeFacilityList(
-                              r.facilities,
-                              DEFAULT_FACILITIES.slice(0, 4)
-                            );
-                            return (
-                              <div className="flex flex-wrap gap-1 pt-1">
-                                {unitFacilities.slice(0, 4).map((f: any, idx: number) => (
-                                  <span
-                                    key={f.id || idx}
-                                    className="text-[9px] bg-[#F8FAFC] border border-[#E2E8F0] text-[#64748B] px-2 py-0.5 rounded-md font-medium"
-                                  >
-                                    {typeof f === 'string' ? f : f.name || f.title}
-                                  </span>
-                                ))}
-                                {unitFacilities.length > 4 && (
-                                  <span className="text-[9px] text-[#64748B] px-1 py-0.5 font-medium">
-                                    +{unitFacilities.length - 4} lainnya
-                                  </span>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </div>
-
-                        {/* Price */}
-                        <div className="border-t border-[#F1F5F9] pt-2">
-                          <div className="text-[10px] text-[#64748B] font-medium">Tarif Sewa</div>
-                          <div className="text-base font-extrabold text-[#1E293B]">
-                            {formatRupiah(r.price)}{' '}
-                            <span className="text-[11px] text-[#64748B] font-normal">/ bulan</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Action CTAs */}
-                      <div className="pt-2 border-t border-[#F1F5F9] space-y-2">
-                        <div className="flex items-center gap-2">
-                          {isAvail ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (onSelectRoom) onSelectRoom(r, 'monthly');
-                                  window.scrollTo({ top: 1200, behavior: 'smooth' });
-                                }}
-                                className="flex-1 py-2 px-3 bg-[#2E6F40] hover:bg-[#235531] text-white text-[11px] font-bold rounded-xl transition-colors cursor-pointer text-center shadow-2xs"
-                              >
-                                Pesan Unit Ini
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (onSelectRoom) onSelectRoom(r, 'survey');
-                                }}
-                                className="py-2 px-3 bg-[#F8FAFC] hover:bg-emerald-50 text-[#2E6F40] border border-[#E2E8F0] hover:border-[#2E6F40] text-[11px] font-bold rounded-xl transition-colors cursor-pointer text-center"
-                                title="Jadwalkan survey untuk unit ini"
-                              >
-                                Survey
-                              </button>
-                            </>
-                          ) : (
-                            <div className="w-full py-2 px-3 bg-slate-100 text-slate-500 rounded-xl text-[11px] font-medium text-center border border-slate-200">
-                              Unit Sedang Terisi
-                            </div>
-                          )}
-                        </div>
-                        {(r.is_airbnb_enabled || r.airbnb_url || resolvedProperty.is_airbnb_enabled || resolvedProperty.airbnb_url) && (
-                          <a
-                            href={r.airbnb_url || resolvedProperty.airbnb_url || 'https://www.airbnb.co.id/users/profile/1469644070216777538?previous_page_name=PdpHomeMarketplace'}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="w-full py-2 px-3 bg-[#FFF8F9] hover:bg-[#FF385C] text-[#FF385C] hover:text-white border border-[#FF385C]/30 hover:border-[#FF385C] text-[11px] font-extrabold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
-                          >
-                            <span>Pesan via Airbnb</span>
-                            <ExternalLink size={11} />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="py-12 px-4 border border-dashed border-[#E2E8F0] rounded-2xl text-center space-y-2">
-                <Bed size={32} className="text-[#64748B] mx-auto opacity-50" />
-                <p className="text-xs text-[#64748B] font-medium">
-                  Tidak ada kamar yang sesuai dengan filter yang dipilih.
-                </p>
-              </div>
-            )}
           </div>
 
           {/* Detail Fasilitas Kompleks */}
@@ -1339,8 +1138,19 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
             </h3>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              <PropertyNearbyPlaces property={resolvedProperty} onOpenFullMap={onOpenFullMap} />
-              <PropertyDetailMap property={resolvedProperty} onOpenFullMap={onOpenFullMap} />
+              <PropertyNearbyPlaces
+                property={resolvedProperty}
+                onOpenFullMap={onOpenFullMap}
+                selectedAmenityId={selectedDetailAmenity?.id || null}
+                onSelectAmenity={(amenity) => setSelectedDetailAmenity(amenity)}
+                onAmenitiesLoaded={setLoadedNearbyAmenities}
+              />
+              <PropertyDetailMap
+                property={resolvedProperty}
+                onOpenFullMap={onOpenFullMap}
+                amenities={loadedNearbyAmenities}
+                selectedAmenity={selectedDetailAmenity}
+              />
             </div>
           </div>
         </div>

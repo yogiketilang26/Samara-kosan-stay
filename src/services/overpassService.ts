@@ -143,7 +143,7 @@ export async function fetchNearbyAmenitiesFromOSM(
   propertyId: number,
   lat: number,
   lng: number,
-  radiusMeters: number = 3000,
+  radiusMeters: number = 2000,
   forceRefresh: boolean = false
 ): Promise<NearbyAmenity[]> {
   if (!isValidCoordinate(lat, lng)) {
@@ -176,11 +176,11 @@ export async function fetchNearbyAmenitiesFromOSM(
 
   const query = buildOverpassQuery(lat, lng, radiusMeters);
 
-  // Try each mirror endpoint sequentially
+  // Try each mirror endpoint sequentially with fast 4.5s timeout
   for (const endpoint of OVERPASS_ENDPOINTS) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000); // 12 seconds timeout per endpoint
+      const timeoutId = setTimeout(() => controller.abort(), 4500);
 
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -231,8 +231,8 @@ export async function fetchNearbyAmenitiesFromOSM(
         }
 
         const distanceMeters = calculateDistanceMeters(lat, lng, nodeLat, nodeLng);
-        // Exclude if outside radius
-        if (distanceMeters > radiusMeters + 100) {
+        // Strictly enforce radius limit (0m - radiusMeters)
+        if (distanceMeters < 0 || distanceMeters > radiusMeters) {
           continue;
         }
 

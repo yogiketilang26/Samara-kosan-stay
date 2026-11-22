@@ -390,7 +390,7 @@ const OwnerSettingsManager: React.FC<{
             <div className="p-3 bg-emerald-950/30 border border-emerald-800/40 rounded-xl text-[10px] text-emerald-300 space-y-1">
               <span className="font-bold uppercase tracking-wider block font-mono">INFO INTEGRASI OTOMATIS:</span>
               <p>
-                Seluruh klausul dan tanda tangan digital Owner yang Anda simpan di sini akan secara otomatis diterapkan pada Invoice Digital, PDF Kuitansi yang dapat diunduh pengguna, serta Kuitansi Konfirmasi Email via MailerSend.
+                Seluruh klausul dan tanda tangan digital Owner yang Anda simpan di sini akan secara otomatis diterapkan pada Invoice Digital, PDF Kuitansi yang dapat diunduh pengguna, serta Kuitansi Konfirmasi Email via Resend.
               </p>
             </div>
           </div>
@@ -1135,12 +1135,12 @@ export default function Admin({}: AdminProps) {
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [autoRefreshLogs, setAutoRefreshLogs] = useState<boolean>(true);
 
-  // MailerSend Email Integration States
+  // Resend Email Integration States
   const [testEmailTo, setTestEmailTo] = useState('');
-  const [testEmailSubject, setTestEmailSubject] = useState('Tes Integrasi MailerSend - Samara Stay');
-  const [testEmailBody, setTestEmailBody] = useState('Halo! Ini adalah email uji coba dari modul Integrasi MailerSend premium Samara Stay. Konfigurasi email berhasil berjalan real-time!');
-  const [emailSenderEmail, setEmailSenderEmail] = useState('info@trial-3yxj5ljp10zg6o2r.mlsender.net');
-  const [emailSenderName, setEmailSenderName] = useState('Samara Stay Premium');
+  const [testEmailSubject, setTestEmailSubject] = useState('Tes Integrasi Resend - Samara Stay');
+  const [testEmailBody, setTestEmailBody] = useState('Halo! Ini adalah email uji coba dari modul Integrasi Resend premium Samara Stay. Konfigurasi email berhasil berjalan real-time!');
+  const [emailSenderEmail, setEmailSenderEmail] = useState('onboarding@resend.dev');
+  const [emailSenderName, setEmailSenderName] = useState('Samara Stay');
   const [emailSending, setEmailSending] = useState(false);
   const [emailResult, setEmailResult] = useState<{ success: boolean; message: string; details?: any } | null>(null);
   const [emailDiagnosticsData, setEmailDiagnosticsData] = useState<any>(null);
@@ -1163,9 +1163,9 @@ export default function Admin({}: AdminProps) {
         setEmailSenderName(diag.credentials.fromName);
       }
       if (data.success) {
-        database.logActivity("System", "EMAIL_DIAGNOSTICS_SUCCESS", "Sukses menjalankan tes diagnostik MailerSend API");
+        database.logActivity("System", "EMAIL_DIAGNOSTICS_SUCCESS", "Sukses menjalankan tes diagnostik Resend API");
       } else {
-        database.logActivity("System", "EMAIL_DIAGNOSTICS_FAILED", "Diagnostik MailerSend mendeteksi potensi isu koneksi / kredensial");
+        database.logActivity("System", "EMAIL_DIAGNOSTICS_FAILED", "Diagnostik Resend mendeteksi potensi isu koneksi / kredensial");
       }
     } catch (err: any) {
       setEmailDiagnosticsData({ error: err.message || 'Gagal terhubung ke endpoint diagnostik' });
@@ -1431,7 +1431,7 @@ export default function Admin({}: AdminProps) {
         })
       });
       const data = await response.json();
-      // R20.1: Never display "email terkirim" if emailSent === false or status === 'failed' (#MS42207)
+      // R20.1: Never display "email terkirim" if emailSent === false or status === 'failed'
       const isActuallySent = Boolean(data.success === true && data.emailSent !== false && data.status !== 'failed');
       setEmailResult({
         success: isActuallySent,
@@ -1439,7 +1439,7 @@ export default function Admin({}: AdminProps) {
         details: data.details || data.error || data
       });
       if (isActuallySent) {
-        database.logActivity("System", "EMAIL_TEST_SUCCESS", `Sukses mengirim email tes MailerSend ke ${testEmailTo}`);
+        database.logActivity("System", "EMAIL_TEST_SUCCESS", `Sukses mengirim email tes Resend ke ${testEmailTo}`);
       } else {
         database.logActivity("System", "EMAIL_TEST_FAILED", `Gagal mengirim email tes ke ${testEmailTo}: ${data.message}`);
       }
@@ -4156,27 +4156,26 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                   defaultSubTab="laba_rugi"
                 />
                 
-                {/* MailerSend Email Debugger and Diagnostics Console */}
+                {/* Resend Email Debugger and Diagnostics Console */}
                  <div className="bg-amber-50 border border-amber-200 rounded-3xl p-4 md:p-5 flex flex-col md:flex-row gap-4 items-start md:items-center justify-between shadow-xs">
                    <div className="flex gap-3 items-start">
                      <div className="p-2.5 bg-amber-100 text-amber-800 rounded-2xl shrink-0 mt-0.5">
                        <HelpCircle size={20} className="animate-pulse" />
                      </div>
                      <div>
-                       <h4 className="text-sm font-bold text-slate-800 font-display">Pemberitahuan Sistem: Mengapa Email Belum Terkirim?</h4>
+                       <h4 className="text-sm font-bold text-slate-800 font-display">Pemberitahuan Sistem: Pengiriman Email Resend</h4>
                        <p className="text-[11px] text-slate-600 leading-relaxed mt-1">
-                         MailerSend menggunakan aturan keamanan ketat. Email tidak akan terkirim jika **domain pengirim (From Email)** belum diverifikasi di akun MailerSend Anda, atau jika limit uji coba habis (Error 422). 
-                         Pastikan Anda telah mendaftarkan domain kost Anda di dasbor MailerSend dan memasukkan <code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-[10px] font-bold text-amber-900">MAILERSEND_API_KEY</code> pada menu Settings aplikasi.
+                         Sistem notifikasi email Samara Stay menggunakan <strong>Resend API</strong>. Untuk pengujian instan tanpa domain kustom, gunakan pengirim bawaan <code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-[10px] font-bold text-amber-900">onboarding@resend.dev</code> dengan mengatur <code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-[10px] font-bold text-amber-900">RESEND_API_KEY</code> pada environment server. Untuk produksi, verifikasi domain kost Anda di dasbor Resend (<code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-[10px] font-bold text-amber-900">https://resend.com/domains</code>).
                        </p>
                      </div>
                    </div>
                    <button 
                      onClick={async () => {
                        try {
-                         const targetEmail = prompt("Masukkan email penerima tes invoice:", "customer@example.com");
+                         const targetEmail = prompt("Masukkan email penerima tes invoice:", "yogiketilang33@gmail.com");
                          if (!targetEmail) return;
                          
-                         alert("Mengirim email uji coba invoice... Mohon tunggu.");
+                         alert("Mengirim email uji coba invoice via Resend... Mohon tunggu.");
                          const authHeaders = await getAuthHeaders();
                          const res = await fetch('/api/email/send', {
                            method: 'POST',
@@ -4199,16 +4198,16 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                      <td style="padding: 10px; border-bottom: 1px solid #f1f5f9; text-align: right; font-weight: bold; color: #10b981;">Rp 2.600.000</td>
                                    </tr>
                                  </table>
-                                 <p style="font-size: 11px; color: #94a3b8; margin-top: 30px; text-align: center;">Email dikirim otomatis oleh Samara Kos ERP Finance Engine.</p>
+                                 <p style="font-size: 11px; color: #94a3b8; margin-top: 30px; text-align: center;">Email dikirim otomatis oleh Samara Kos ERP Finance Engine via Resend.</p>
                                </div>
                              `
                            })
                          });
                          const data = await res.json();
                          if (res.ok && data.success && data.emailSent !== false) {
-                           alert("Sukses! Email invoice terkirim ke " + (data.deliveredTo || targetEmail));
+                           alert("Sukses! Email invoice terkirim via Resend ke " + (data.deliveredTo || targetEmail));
                          } else {
-                           alert("Gagal mengirim email.\nPenyebab: " + (data.message || data.error || "Domain From belum diverifikasi di MailerSend. Silakan verifikasi domain Anda terlebih dahulu di dashboard MailerSend!"));
+                           alert("Gagal mengirim email.\nPenyebab: " + (data.message || data.error || "Periksa RESEND_API_KEY dan konfigurasi domain pengirim di dashboard Resend!"));
                          }
                        } catch(e: any) {
                          alert("Terjadi kesalahan jaringan: " + e.message);
@@ -4217,7 +4216,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                      className="bg-slate-900 hover:bg-[#0D9488]/10 text-[#0D9488] text-white text-[11px] font-bold px-4 py-2.5 rounded-2xl shadow-xs shrink-0 transition-colors cursor-pointer flex items-center gap-1.5"
                    >
                      <Printer size={13} />
-                     Kirim Tes Invoice MailerSend
+                     Kirim Tes Invoice Resend
                    </button>
                  </div>
  
@@ -8134,9 +8133,9 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
             <div className="border-b border-slate-800 pb-3">
               <h2 className="text-lg font-extrabold font-display text-[#3A444D] uppercase tracking-tight flex items-center gap-2">
                 <Mail size={14} className="text-[#0D9488] font-bold" />
-                Integrasi Email Notifikasi Premium (MailerSend)
+                Integrasi Email Notifikasi Premium (Resend)
               </h2>
-              <p className="text-xs text-[#64748B] mt-0.5">Konfigurasi pengiriman email kuitansi digital, jadwal reservasi survey, dan notifikasi hunian real-time via MailerSend.</p>
+              <p className="text-xs text-[#64748B] mt-0.5">Konfigurasi pengiriman email kuitansi digital, jadwal reservasi survey, dan notifikasi hunian real-time via Resend API.</p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -8145,12 +8144,12 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
               <div className="bg-slate-900 border border-slate-805 p-5 rounded-3xl space-y-4">
                 <h3 className="text-xs font-bold text-slate-305 uppercase tracking-wider font-mono flex items-center gap-2">
                   <UserCog size={13} className="text-[#0D9488] font-bold" />
-                  Kredensial & Identitas Pengirim
+                  Kredensial & Identitas Pengirim (Resend)
                 </h3>
 
                 <div className="space-y-3.5 text-xs">
                   <div>
-                    <label className="block text-[10px] font-bold text-[#64748B] uppercase tracking-wider mb-1 font-mono">MailerSend API Key</label>
+                    <label className="block text-[10px] font-bold text-[#64748B] uppercase tracking-wider mb-1 font-mono">Resend API Key (RESEND_API_KEY)</label>
                     <div className="relative">
                       <input 
                         type="password" 
@@ -8162,19 +8161,19 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                         Server Injected
                       </span>
                     </div>
-                    <p className="text-[9px] text-slate-500 mt-1 font-sans">Sistem menggunakan kunci API MailerSend yang disimpan dengan aman di server backend untuk mengirimkan notifikasi transaksi.</p>
+                    <p className="text-[9px] text-slate-500 mt-1 font-sans">Sistem menggunakan kunci API Resend (<code className="font-mono text-[#64748B]">RESEND_API_KEY</code>) yang disimpan dengan aman di server backend untuk mengirimkan notifikasi transaksi.</p>
                   </div>
 
                   <div>
-                    <label className="block text-[10px] font-bold text-[#64748B] uppercase tracking-wider mb-1 font-mono">From Email (Domain Terverifikasi)</label>
+                    <label className="block text-[10px] font-bold text-[#64748B] uppercase tracking-wider mb-1 font-mono">From Email (Domain Terverifikasi / Resend Sandbox)</label>
                     <input 
                       type="email" 
                       value={emailSenderEmail}
                       onChange={(e) => setEmailSenderEmail(e.target.value)}
-                      placeholder="info@trial-3yxj5ljp10zg6o2r.mlsender.net"
+                      placeholder="onboarding@resend.dev"
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[#3A444D] font-mono text-[11px]"
                     />
-                    <p className="text-[9px] text-slate-500 mt-1 font-sans">PENTING: MailerSend akun trial mewajibkan alamat pengirim berakhiran domain trial mereka (contoh: <code className="text-[#64748B] font-mono">info@trial-3yxj5ljp10zg6o2r.mlsender.net</code>). Sesuaikan jika Anda mendaftarkan domain Anda sendiri.</p>
+                    <p className="text-[9px] text-slate-500 mt-1 font-sans">PENTING: Resend menyediakan alamat pengirim bawaan <code className="text-[#64748B] font-mono">onboarding@resend.dev</code> yang siap langsung digunakan untuk uji coba. Ganti dengan alamat domain resmi Anda (mis. <code className="text-[#64748B] font-mono">no-reply@samarastay.com</code>) setelah diverifikasi di <code className="text-[#64748B] font-mono">https://resend.com/domains</code>.</p>
                   </div>
 
                   <div>
@@ -8183,7 +8182,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                       type="text" 
                       value={emailSenderName}
                       onChange={(e) => setEmailSenderName(e.target.value)}
-                      placeholder="Samara Stay Premium"
+                      placeholder="Samara Stay"
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[#3A444D] text-[11px]"
                     />
                     <p className="text-[9px] text-slate-500 mt-1 font-sans">Nama yang akan tertera sebagai pengirim pada kotak masuk email penyewa kos.</p>
@@ -8206,7 +8205,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                     Automated Event Triggers
                   </p>
                   <p className="text-[#64748B] leading-relaxed font-sans">
-                    Sistem Samara Stay telah dikonfigurasi untuk mengirimkan notifikasi email secara otomatis pada kejadian berikut:
+                    Sistem Samara Stay telah dikonfigurasi untuk mengirimkan notifikasi email secara otomatis via Resend pada kejadian berikut:
                   </p>
                   <ul className="list-disc pl-4 space-y-1 text-slate-500 font-sans">
                     <li><strong className="text-[#64748B]">Pembayaran Sewa Sukses</strong>: Kuitansi digital dikirim otomatis ke penyewa.</li>
@@ -8219,7 +8218,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
               <div className="bg-slate-900 border border-slate-805 p-5 rounded-3xl space-y-4">
                 <h3 className="text-xs font-bold text-slate-305 uppercase tracking-wider font-mono flex items-center gap-2">
                   <Play size={11} className="text-[#0D9488] font-bold" />
-                  Kirim Uji Coba Email (Live Test)
+                  Kirim Uji Coba Email Resend (Live Test)
                 </h3>
 
                 <div className="space-y-3.5 text-xs">
@@ -8229,10 +8228,10 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                       type="email" 
                       value={testEmailTo}
                       onChange={(e) => setTestEmailTo(e.target.value)}
-                      placeholder="contoh: yogiatmaja26@gmail.com"
+                      placeholder="contoh: yogiketilang33@gmail.com"
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[#3A444D] font-mono text-[11px]"
                     />
-                    <p className="text-[9px] text-slate-500 mt-1 font-sans">Catatan trial: MailerSend trial hanya memperbolehkan pengiriman ke email yang terdaftar sebagai authorized recipient atau email akun pembuat MailerSend Anda.</p>
+                    <p className="text-[9px] text-slate-500 mt-1 font-sans">Catatan sandbox: Jika menggunakan <code className="font-mono text-[#64748B]">onboarding@resend.dev</code>, Resend mengirimkan email langsung ke email pemilik akun Resend Anda (atau meneruskan otomatis salinan transaksi ke email pemilik akun).</p>
                   </div>
 
                   <div>
@@ -8300,7 +8299,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                   <div className="bg-slate-950/80 border border-teal-500/30 rounded-2xl p-4 text-[11px] space-y-2.5 animate-fade-in">
                     <div className="flex items-center justify-between border-b border-white/10 pb-2">
                       <span className="font-mono font-bold uppercase text-teal-400 tracking-wider flex items-center gap-1.5 text-[10px]">
-                        <Activity size={12} /> Hasil Diagnostik MailerSend API
+                        <Activity size={12} /> Hasil Diagnostik Resend API
                       </span>
                       <span className="text-[9px] text-slate-500 font-mono">
                         {emailDiagnosticsData.timestamp ? new Date(emailDiagnosticsData.timestamp).toLocaleTimeString('id-ID') : 'Real-time'}
@@ -8322,8 +8321,12 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                       </div>
                       {emailDiagnosticsData.accountOwner && (
                         <div className="bg-slate-900/90 p-2 rounded-xl border border-slate-800">
-                          <span className="text-slate-500 block uppercase text-[8px] font-bold">Akun Pemilik MailerSend</span>
-                          <span className="text-teal-300 font-bold truncate block">{emailDiagnosticsData.accountOwner}</span>
+                          <span className="text-slate-500 block uppercase text-[8px] font-bold">Akun Pemilik Resend</span>
+                          <span className="text-teal-300 font-bold truncate block">
+                            {typeof emailDiagnosticsData.accountOwner === 'object'
+                              ? emailDiagnosticsData.accountOwner.email
+                              : emailDiagnosticsData.accountOwner}
+                          </span>
                         </div>
                       )}
                       {emailDiagnosticsData.quota && (
@@ -8409,7 +8412,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                     Riwayat Pengiriman Email (`sent_emails`) & Antrean Kirim Ulang
                   </h3>
                   <p className="text-[10px] text-[#64748B] mt-0.5">
-                    Email yang gagal (termasuk #MS42207 domain belum terverifikasi) dicatat sebagai <code className="font-mono text-rose-400">failed</code> dan dapat dikirim ulang kapan saja.
+                    Email yang gagal (termasuk saat domain belum terverifikasi di Resend) dicatat sebagai <code className="font-mono text-rose-400">failed</code> dan dapat dikirim ulang kapan saja.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 self-start sm:self-auto">

@@ -4,6 +4,8 @@ import { database } from '../../lib/supabase';
 import { 
   AMENITY_CATEGORIES, 
   AmenityCategoryConfig, 
+  MAX_REAL_NEARBY_RADIUS_METERS,
+  getCuratedAmenitiesWithinRadius,
   fetchNearbyAmenitiesFromOSM,
   clearFacilityCache
 } from '../../data/nearbyAmenities';
@@ -273,10 +275,34 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
 
     try {
       const data = await database.fetchNearbyAmenities(propId);
-      setAmenities(sanitizeUniqueAmenities(data || []));
+      const targetProp = properties.find(p => p.id === propId);
+      const curated = targetProp ? getCuratedAmenitiesWithinRadius(targetProp, MAX_REAL_NEARBY_RADIUS_METERS) : [];
+      const pLat = targetProp ? Number(targetProp.lat) : propLat;
+      const pLng = targetProp ? Number(targetProp.lng) : propLng;
+
+      const combinedMap = new Map<string, NearbyAmenity>();
+      [...curated, ...(data || [])].forEach((item) => {
+        const dist = (pLat && pLng && item.lat && item.lng)
+          ? calculateDistanceMeters(pLat, pLng, Number(item.lat), Number(item.lng))
+          : Number(item.distanceMeters || 0);
+        if (dist < 0 || dist > MAX_REAL_NEARBY_RADIUS_METERS) return;
+        const normKey = `${item.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}_${item.category}`;
+        if (!combinedMap.has(normKey)) {
+          combinedMap.set(normKey, {
+            ...item,
+            distanceMeters: dist,
+            walkingTimeMinutes: Math.max(1, Math.round(dist / 75)),
+            drivingTimeMinutes: Math.max(1, Math.round(dist / 350))
+          });
+        }
+      });
+      const mergedList = Array.from(combinedMap.values()).sort((a, b) => a.distanceMeters - b.distanceMeters);
+      setAmenities(sanitizeUniqueAmenities(mergedList));
     } catch (err: any) {
       console.error('[AdminMapCoordinateManager] Load amenities error:', err);
-      setAmenities([]);
+      const targetProp = properties.find(p => p.id === propId);
+      const curated = targetProp ? getCuratedAmenitiesWithinRadius(targetProp, MAX_REAL_NEARBY_RADIUS_METERS) : [];
+      setAmenities(sanitizeUniqueAmenities(curated));
     } finally {
       setIsLoadingAmenities(false);
     }
@@ -965,17 +991,29 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
         selectedPropertyId,
         propLat,
         propLng,
-        3000,
+        MAX_REAL_NEARBY_RADIUS_METERS,
         true // Force fresh fetch
       );
+      const curated = getCuratedAmenitiesWithinRadius(
+        { id: selectedPropertyId, lat: propLat, lng: propLng } as any,
+        MAX_REAL_NEARBY_RADIUS_METERS
+      );
+      const mergedMap = new Map<string, NearbyAmenity>();
+      [...curated, ...(results || [])].forEach((r) => {
+        const key = `${r.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}_${r.category}`;
+        if (!mergedMap.has(key) && r.distanceMeters <= MAX_REAL_NEARBY_RADIUS_METERS) {
+          mergedMap.set(key, r);
+        }
+      });
+      const finalResults = Array.from(mergedMap.values()).sort((a, b) => a.distanceMeters - b.distanceMeters);
 
-      setOsmScanResults(results || []);
+      setOsmScanResults(finalResults);
       // Select all by default
-      const allIds = new Set((results || []).map(r => r.id));
+      const allIds = new Set(finalResults.map(r => r.id));
       setSelectedOsmIds(allIds);
 
-      if (results && results.length > 0 && showToast) {
-        showToast(`Ditemukan ${results.length} fasilitas publik di sekitar properti dari OpenStreetMap!`);
+      if (finalResults.length > 0 && showToast) {
+        showToast(`Ditemukan ${finalResults.length} fasilitas publik akurat (radius 0m - 2 km)!`);
       }
     } catch (err: any) {
       console.error('Scan OSM facilities error:', err);

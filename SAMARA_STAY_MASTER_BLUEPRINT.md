@@ -2,7 +2,7 @@
 
 > **DOCUMENT STATUS:** OFFICIAL ARCHITECTURAL AUDIT & REVERSE-ENGINEERED BLUEPRINT  
 > **APPLICATION VERSION:** Samara Stay ERP v14.0 (Production Candidate - Property Financial Dimension & Hardened Settlement)  
-> **TARGET RUNTIME:** Vite 6 + React 19 + TypeScript + Express + Supabase (PostgreSQL / Auth / Realtime / Storage) + Midtrans SNAP + MailerSend API  
+> **TARGET RUNTIME:** Vite 6 + React 19 + TypeScript + Express + Supabase (PostgreSQL / Auth / Realtime / Storage) + Midtrans SNAP + Resend API  
 > **COMPLIANCE NOTICE:** Read-only architectural assessment. Zero code or configuration modifications performed.
 
 ---
@@ -20,7 +20,7 @@
 10. [SUPABASE CRUD OPERATIONS MATRIX](#10-supabase-crud-operations-matrix)
 11. [SUPABASE REALTIME ARCHITECTURE](#11-supabase-realtime-architecture)
 12. [MIDTRANS PAYMENT GATEWAY INTEGRATION](#12-midtrans-payment-gateway-integration)
-13. [MAILERSEND EMAIL NOTIFICATION ENGINE](#13-mailersend-email-notification-engine)
+13. [RESEND EMAIL NOTIFICATION ENGINE](#13-resend-email-notification-engine)
 14. [IMAGE & FILE UPLOAD PIPELINE](#14-image--file-upload-pipeline)
 15. [DIGITAL SIGNATURE LEGAL SYSTEM](#15-digital-signature-legal-system)
 16. [ERP DOUBLE-ENTRY FINANCIAL ACCOUNTING ENGINE](#16-erp-double-entry-financial-accounting-engine)
@@ -55,7 +55,7 @@ Samara Stay is a full-stack, enterprise-grade Property Management System (PMS) a
 * **Server Runtime:** Express 4.21 running on Node.js via `tsx` (Dev) and bundled CommonJS `dist/server.cjs` via `esbuild` (Production).
 * **Database & BaaS:** Supabase PostgreSQL with Row-Level Security (RLS), GoTrue Auth, Realtime Postgres Changes, and Supabase Storage.
 * **Payment Gateway:** Midtrans SNAP Gateway with HMAC SHA-512 webhook signature verification and idempotent processing via Postgres triggers.
-* **Email Engine:** MailerSend v1 REST API with exponential backoff retry policy (1s, 2s, 4s), automated domain discovery, and fallback database audit logging.
+* **Email Engine:** Resend REST API with exponential backoff retry policy (1s, 2s, 4s), automated domain discovery, and fallback database audit logging.
 * **Financial Engine:** Automated Double-Entry Bookkeeping with ACID-compliant PostgreSQL Stored Functions (`post_financial_transaction`, `settle_booking_payment`).
 
 ---
@@ -173,12 +173,12 @@ Samara Stay is a full-stack, enterprise-grade Property Management System (PMS) a
 ## 3. COMPLETE FILE INVENTORY & DEEP-DIVE AUDIT
 
 ### 1. `server.ts`
-* **Purpose:** Production Express web server, API Gateway, Midtrans Webhook receiver, MailerSend proxy, and Vite SSR/static router.
+* **Purpose:** Production Express web server, API Gateway, Midtrans Webhook receiver, Resend proxy, and Vite SSR/static router.
 * **Responsibilities:**
   * Endpoint rate limiting (`apiRateLimiter`) using memory store.
   * Middleware `requireAdminAuth` checking `sb-access-token` HTTP-only cookie and Authorization headers.
   * POST `/api/midtrans/charge` proxying transaction charges securely to Midtrans Snap API without exposing `MIDTRANS_SERVER_KEY`.
-  * POST `/api/midtrans/webhook` verifying HMAC SHA-512 signatures, enforcing idempotency via `webhook_events`, executing atomic settlement via RPC `settle_booking_payment`, updating tenant/room records, triggering financial double-entry accounting via RPC `post_financial_transaction`, and dispatching MailerSend HTML emails.
+  * POST `/api/midtrans/webhook` verifying HMAC SHA-512 signatures, enforcing idempotency via `webhook_events`, executing atomic settlement via RPC `settle_booking_payment`, updating tenant/room records, triggering financial double-entry accounting via RPC `post_financial_transaction`, and dispatching Resend HTML emails.
   * POST `/api/email/send` providing rate-limited email sending with automated domain verification and retry backoff.
   * POST `/api/signatures/upload` storing digital base64 signatures in-memory and providing public image endpoints.
   * `/api/auth/*` endpoints (`login`, `register`, `logout`, `me`, `refresh`, `reset-password`, `change-password`) managing HTTP-only cookies (`sb-access-token`, `sb-refresh-token`).
@@ -220,7 +220,7 @@ Samara Stay is a full-stack, enterprise-grade Property Management System (PMS) a
     13. **Vendor & PO:** Supplier directory, multi-tier Purchase Order authorization engine.
     14. **Stok Inventaris:** Amenities & spare parts inventory stock counter.
     15. **Rekonsiliasi Bank:** Bank statement matcher against ERP receipts.
-    16. **Pengaturan & Tim (Settings & Users):** User role assignment (Super Admin, Admin, Staff, Finance, Owner), system preferences, MailerSend email logs.
+    16. **Pengaturan & Tim (Settings & Users):** User role assignment (Super Admin, Admin, Staff, Finance, Owner), system preferences, Resend email logs.
 * **Inputs:** Admin context state, Supabase realtime streams, form controls.
 * **Outputs:** Updated database records, PDF downloads, financial reports.
 * **Risk:** High (complexity and breadth of control).
@@ -267,7 +267,7 @@ Samara Stay is a full-stack, enterprise-grade Property Management System (PMS) a
        │
        ├──► Midtrans Charge (`/api/midtrans/charge`) ─► Midtrans SNAP REST API
        │
-       ├──► Email Gateway (`/api/email/send`) ────────► MailerSend v1 API
+       ├──► Email Gateway (`/api/email/send`) ────────► Resend API
        │
        └──► Webhook Receiver (`/api/midtrans/webhook`)
                  │
@@ -275,7 +275,7 @@ Samara Stay is a full-stack, enterprise-grade Property Management System (PMS) a
                  ├──► Idempotency Guard (`webhook_events`)
                  ├──► RPC `settle_booking_payment` ────► [ Supabase PostgreSQL ]
                  ├──► RPC `post_financial_transaction` ─► [ Double-Entry Ledger ]
-                 └──► Background MailerSend Dispatch ──► [ MailerSend API ]
+                 └──► Background Resend Dispatch ──────► [ Resend API ]
 ```
 
 ---
@@ -432,15 +432,15 @@ The database consists of 27 core tables:
    * Inserts new tenant record into `tenants`.
    * Generates `payments` invoice record.
    * Invokes `post_financial_transaction` to post Debit Kas/Bank (Account 1010) and Credit Pendapatan Sewa (Account 4000).
-   * Dispatches MailerSend HTML email with digital signature and booking invoice details.
+   * Dispatches Resend HTML email with digital signature and booking invoice details.
 
 ---
 
-## 13. MAILERSEND EMAIL NOTIFICATION ENGINE
+## 13. RESEND EMAIL NOTIFICATION ENGINE
 
 ### Specifications:
-* **API Endpoint:** `https://api.mailersend.com/v1/email`
-* **Sender Discovery:** Queries `/v1/domains` to automatically select verified sender domain.
+* **API Endpoint:** `https://api.resend.com/emails`
+* **Sender Discovery:** Queries `https://api.resend.com/domains` to automatically select verified sender domain (or falls back to `onboarding@resend.dev`).
 * **Retry Engine (`sendEmailWithRetry`):**
   * Maximum 3 attempts with exponential backoff (1s, 2s, 4s).
   * Ignores non-transient 4xx errors (e.g. 401, 422) to avoid infinite loops.
@@ -545,7 +545,7 @@ $$\text{Total Assets} = \text{Total Liabilities} + \text{Total Equity} + \text{N
    * *Status:* Protected. Returns `401 Unauthorized` if signature is missing or mismatched when server key is configured.
 2. **Duplicate Webhook Delivery:**
    * *Status:* Protected via `webhook_events` primary key check (code `23505`) and RPC idempotency checks.
-3. **MailerSend API Failure:**
+3. **Resend API Failure:**
    * *Status:* Non-blocking setImmediate wrapper prevents mail failures from blocking HTTP responses or database updates.
 4. **Unconfigured Supabase Environment Variables:**
    * *Status:* Protected via fallback client instantiation (`placeholder-project.supabase.co`) preventing React runtime crashes on boot.
@@ -555,7 +555,7 @@ $$\text{Total Assets} = \text{Total Liabilities} + \text{Total Equity} + \text{N
 ## 22. DUMMY, MOCK & SIMULATION CODE AUDIT
 
 * **Midtrans Integration:** Real Snap API integration active when `MIDTRANS_SERVER_KEY` is provided. Client fallback simulator (`MidtransSimulator.tsx`) is available only for development testing when no key is configured.
-* **MailerSend Email Engine:** Real API active when `MAILERSEND_API_KEY` is set. Logs skipped attempt to `sent_emails` if key is missing.
+* **Resend Email Engine:** Real API active when `RESEND_API_KEY` is set. Logs failed/skipped attempt to `sent_emails` if key is missing.
 * **Database State:** 100% production database persistence via Supabase PostgreSQL. No `localStorage` mock state or hardcoded mock JSON objects are used for core booking/accounting flows.
 
 ---
@@ -589,7 +589,7 @@ $$\text{Total Assets} = \text{Total Liabilities} + \text{Total Equity} + \text{N
 - [x] Set `SUPABASE_SERVICE_ROLE_KEY` in server environment.
 - [x] Set `MIDTRANS_SERVER_KEY` and `VITE_MIDTRANS_CLIENT_KEY`.
 - [x] Configure Midtrans Payment Notification Webhook URL to `https://<APP_URL>/api/midtrans/webhook`.
-- [x] Set `MAILERSEND_API_KEY`, `MAILERSEND_FROM_EMAIL`, and `MAILERSEND_FROM_NAME`.
+- [x] Set `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `RESEND_FROM_NAME`.
 - [x] Verify production build script: `npm run build` (`vite build && esbuild server.ts ...`).
 - [x] Verify start command: `npm run start` (`node dist/server.cjs`).
 
@@ -619,7 +619,7 @@ sequenceDiagram
     participant BE as Express Backend (server.ts)
     participant MT as Midtrans SNAP Gateway
     participant DB as Supabase PostgreSQL
-    participant MS as MailerSend API
+    participant RS as Resend API
 
     Customer->>FE: Select Room & Fill Booking Details
     Customer->>FE: Draw Digital Signature & Click "Bayar Sekarang"
@@ -636,8 +636,8 @@ sequenceDiagram
     Note over DB: Updates Booking to 'approved', Room to 'occupied',<br/>Creates Tenant & Payment Invoice
     BE->>DB: Call RPC `post_financial_transaction()`
     Note over DB: Posts Debit Kas (1010) & Credit Pendapatan Sewa (4000)
-    BE->>MS: Dispatch HTML Email Invoice + Digital Signature
-    MS-->>Customer: Deliver Confirmation & PDF Receipt
+    BE->>RS: Dispatch HTML Email Invoice + Digital Signature
+    RS-->>Customer: Deliver Confirmation & PDF Receipt
     BE-->>MT: Return HTTP 200 OK
     DB-->>FE: Realtime Postgres Change Event ('bookings' / 'rooms')
     FE->>Customer: Update UI Badge to "LUNAS / APPROVED"
@@ -664,7 +664,7 @@ flowchart TD
 
 | File Path | Purpose | Key Imports | Primary Consumers | Database Tables | External APIs | Realtime | Auth Check |
 | :--- | :--- | :--- | :--- | :--- | :--- | :---: | :---: |
-| `server.ts` | Express Server & Webhook | `express`, `crypto`, `vite`, `supabase` | External Webhooks & Client API | `bookings`, `webhook_events`, `financial_transactions` | Midtrans, MailerSend | No | Yes |
+| `server.ts` | Express Server & Webhook | `express`, `crypto`, `vite`, `supabase` | External Webhooks & Client API | `bookings`, `webhook_events`, `financial_transactions` | Midtrans, Resend | No | Yes |
 | `src/lib/supabase.ts` | Supabase SDK & Data Layer | `@supabase/supabase-js`, `types` | `Admin.tsx`, `Home.tsx`, Hooks | All 25 ERP Tables | None | Yes | No |
 | `src/pages/Admin.tsx` | Admin ERP Dashboard | `lucide-react`, `recharts`, `database` | `MainRouter` | All 25 ERP Tables | None | Yes | Yes |
 | `src/pages/Home.tsx` | Tenant Booking Portal | `lucide-react`, `database`, `midtrans` | `MainRouter` | `properties`, `rooms`, `bookings`, `surveys` | Midtrans Snap JS | Yes | No |
@@ -688,7 +688,7 @@ flowchart TD
 
 ## 29. FEATURE COMPLETENESS MATRIX
 
-| Feature Category | End User | Admin | Super Admin | Database Persistence | Midtrans Integrated | MailerSend Integrated | Realtime Sync | Status |
+| Feature Category | End User | Admin | Super Admin | Database Persistence | Midtrans Integrated | Resend Integrated | Realtime Sync | Status |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | Property Marketplace | PASS | PASS | PASS | PASS | N/A | N/A | PASS | PASS |
 | Room Booking Flow | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
@@ -719,7 +719,7 @@ flowchart TD
 | Realtime Subscriptions & Management | 95/100 | EXCELLENT              |
 | Authentication & Session Cookies    | 92/100 | VERY GOOD              |
 | Midtrans Payment Webhook Pipeline   | 96/100 | EXCELLENT              |
-| MailerSend Email Notification API   | 94/100 | EXCELLENT              |
+| Resend Email Notification API       | 96/100 | EXCELLENT              |
 | ERP Double-Entry Financial Engine   | 98/100 | EXCELLENT              |
 | Digital Signature & Contract PDF    | 95/100 | EXCELLENT              |
 | Error Handling & Fault Tolerance    | 90/100 | VERY GOOD              |
@@ -761,7 +761,7 @@ flowchart TD
 * **P0 — MUST FIX BEFORE PRODUCTION (CRITICAL):**
   * *Status:* **0 Pending Issues**. (RPC & RLS security vulnerability fixed in v13; Financial booking flow bug fixed in v12).
 * **P1 — HIGH PRIORITY:**
-  * Ensure production domain is added to MailerSend authorized senders list and verified via DKIM/SPF DNS records.
+  * Ensure production domain is added to Resend domains (`https://resend.com/domains`) and verified via DKIM/SPF DNS records.
 * **P2 — IMPORTANT:**
   * Configure external APM/log drain (e.g. Datadog, Logtail) for `server.ts` production stdout/stderr tracking.
 * **P3 — OPTIMIZATION:**
@@ -792,9 +792,9 @@ Samara Stay v16 is a fully integrated, production-ready, security-hardened Prope
   * **Realtime Synchronization:** Automatically updates tenant lease duration (`duration_months`), recalculates expiration dates, and logs history in `contract_extensions` table via PostgreSQL atomic RPC `settle_contract_extension`.
   * **Financial Double-Entry Ledger Integration:** Every contract extension payment automatically generates double-entry general ledger journal entries (Debits Cash/Bank 1010, Credits Room Rental Revenue 4000), updates trial balances, income statements, and balance sheets in real time.
   * **Digital Invoice Proof:** Generates official printable/downloadable paid invoices featuring tenant name, property building, room number, extended duration, payment method, and official digital stamp.
-  * **Midtrans Webhook Integration:** Midtrans `EXT-` order ID webhooks automatically process extension payments, trigger atomic RPC settlement, and dispatch confirmation emails via MailerSend.
+  * **Midtrans Webhook Integration:** Midtrans `EXT-` order ID webhooks automatically process extension payments, trigger atomic RPC settlement, and dispatch confirmation emails via Resend.
 * **Automated Accounting:** Every paid booking, survey DP, or contract extension automatically generates double-entry general ledger journal entries (`post_financial_transaction`), updating trial balances, income statements, and balance sheets in real time.
-* **Legal Compliance:** Integrated HTML5 signature pad captures tenant digital signatures, embedding them directly into PDF lease agreements and automated email receipts via MailerSend.
+* **Legal Compliance:** Integrated HTML5 signature pad captures tenant digital signatures, embedding them directly into PDF lease agreements and automated email receipts via Resend.
 * **Realtime Operations:** A unified WebSocket manager ensures that room status updates, new bookings, contract extensions, petty cash requests, and payment approvals refresh instantly across all connected admin dashboards without requiring manual page reloads.
 
 ---

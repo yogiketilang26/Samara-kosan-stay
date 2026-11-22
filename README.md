@@ -8,18 +8,19 @@ Dokumentasi resmi untuk persiapan rilis produksi (**Go-Live**) aplikasi **Samara
 
 Saat server dijalankan (`npm start` atau `npm run dev`), fungsi `runProductionBootChecks()` di `server.ts` secara otomatis memeriksa variabel lingkungan kritis tanpa pernah mencetak nilai rahasia (*secret*). Pastikan seluruh poin berikut terpenuhi sebelum menerima trafik produksi:
 
-### 1.1 MailerSend (Verifikasi Domain & Antrean Kirim Ulang)
-1. Buka dasbor **MailerSend → Domains**, tambahkan domain resmi Anda (mis. `samarastay.com`), lalu lengkapi verifikasi DNS **SPF**, **DKIM**, dan **Return-Path**.
-2. Setelah status domain **Verified**, atur variabel lingkungan di server produksi:
+### 1.1 Resend (Verifikasi Domain & Antrean Kirim Ulang)
+1. Buka dasbor **Resend → Domains** (`https://resend.com/domains`), tambahkan domain resmi Anda (mis. `samarastay.com`), lalu lengkapi verifikasi DNS **SPF** dan **DKIM**. *(Untuk pengujian instan tanpa domain kustom, Resend menyediakan alamat pengirim bawaan `onboarding@resend.dev`)*.
+2. Atur variabel lingkungan di server:
    ```env
-   MAILERSEND_API_KEY=<kunci_api_mailersend_produksi>
-   MAILERSEND_FROM_EMAIL=no-reply@samarastay.com
-   MAILERSEND_FROM_NAME="Samara Stay"
+   RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxx
+   RESEND_FROM_EMAIL=onboarding@resend.dev
+   RESEND_FROM_NAME="Samara Stay"
    ```
-3. **Perilaku Sebelum Domain Terverifikasi (`#MS42207`)**:
-   - Apabila pengiriman gagal karena error `#MS42207` (*The from.email domain must be verified in your account*), server **tidak** pernah menampilkan klaim palsu `"email terkirim"` (`success: false, emailSent: false, status: 'failed'`).
+   *(Saat domain kustom Anda telah berstatus **Verified** di Resend, ubah `RESEND_FROM_EMAIL` menjadi `no-reply@samarastay.com`)*.
+3. **Perilaku Ketika Domain Belum Terverifikasi (`RESEND_DOMAIN_UNVERIFIED`)**:
+   - Apabila pengiriman gagal karena domain belum terverifikasi atau kunci belum diatur, server **tidak** pernah menampilkan klaim palsu `"email terkirim"` (`success: false, emailSent: false, status: 'failed'`).
    - Seluruh email yang gagal tercatat di tabel `public.sent_emails` dengan `status = 'failed'`, alasan error (`error_message`), serta isi email (`html_body` & `text_body`).
-   - Setelah domain terverifikasi, Admin/Owner dapat membuka **Panel Admin → Integrasi Email** dan menekan tombol **Kirim Ulang** (`POST /api/admin/emails/retry`) pada baris email yang berstatus `failed`.
+   - Admin/Owner dapat membuka **Panel Admin → Integrasi Email (Resend)** dan menekan tombol **Kirim Ulang** (`POST /api/admin/emails/retry`) atau **Kirim Ulang Semua Gagal** (`POST /api/admin/emails/retry-all`) pada baris email yang berstatus `failed`.
 
 ### 1.2 Midtrans (Kunci Produksi & Webhook)
 1. Pastikan variabel lingkungan Midtrans selaras dengan mode rilis:

@@ -2675,7 +2675,7 @@ export default function Home({}: HomeProps) {
                           }}
                           className={`w-fit inline-flex items-center gap-2 px-6 py-2.5 rounded-full font-bold text-xs cursor-pointer transition-all ${themeBtnClass}`}
                         >
-                          {lang === 'id' ? 'Lihat Detail Cabang' : 'View Branch Details'}
+                          {lang === 'id' ? 'Lihat Detail' : 'View Details'}
                           <ArrowRight size={14} />
                         </button>
                       </div>

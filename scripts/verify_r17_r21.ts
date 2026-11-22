@@ -180,7 +180,7 @@ const readmeSrc = readSrc('README.md');
 const hasBootCheck =
   serverSrc.includes('const runProductionBootChecks = () =>') &&
   serverSrc.includes('[BOOT CHECK R20 - MIDTRANS MISMATCH]') &&
-  serverSrc.includes('[BOOT CHECK R20 - MAILERSEND DOMAIN]') &&
+  serverSrc.includes('[BOOT CHECK R20 - RESEND DOMAIN]') &&
   serverSrc.includes('[BOOT CHECK R20 - APP_URL]') &&
   serverSrc.includes('[BOOT CHECK R20 - EMAIL WHITELIST]') &&
   serverSrc.includes('[BOOT CHECK R20 - AUTH]');
@@ -189,20 +189,20 @@ assertTest(
   'R20.1',
   'Pemeriksaan boot produksi mencatat peringatan jelas tanpa membocorkan nilai secret',
   hasBootCheck,
-  'runProductionBootChecks() memeriksa MIDTRANS_IS_PRODUCTION vs SB-Mid-, MAILERSEND_FROM_EMAIL, APP_URL, email whitelist, dan REQUIRE_EMAIL_CONFIRMED'
+  'runProductionBootChecks() memeriksa MIDTRANS_IS_PRODUCTION vs SB-Mid-, RESEND_FROM_EMAIL, APP_URL, email whitelist, dan REQUIRE_EMAIL_CONFIRMED'
 );
 
 const hasEmailFailureAndRetry =
-  serverSrc.includes("warning_code: 'MS42207_DOMAIN_UNVERIFIED'") &&
+  serverSrc.includes("warning_code: 'RESEND_DOMAIN_UNVERIFIED'") &&
   serverSrc.includes('emailSent: false') &&
   serverSrc.includes("app.post('/api/admin/emails/retry'") &&
   adminSrc.includes('handleRetryFailedEmail');
 
 assertTest(
   'R20.2',
-  'Email gagal (#MS42207) tercatat status="failed" di sent_emails, tidak klaim terkirim, dan dapat di-retry dari Admin',
+  'Email gagal (RESEND_DOMAIN_UNVERIFIED) tercatat status="failed" di sent_emails, tidak klaim terkirim, dan dapat di-retry dari Admin',
   hasEmailFailureAndRetry,
-  '/api/email/send mengembalikan success:false, emailSent:false, status:"failed" saat #MS42207 dan Admin memiliki tabel riwayat sent_emails + tombol Kirim Ulang (/api/admin/emails/retry)'
+  '/api/email/send mengembalikan success:false, emailSent:false, status:"failed" saat domain belum terverifikasi di Resend dan Admin memiliki tabel riwayat sent_emails + tombol Kirim Ulang (/api/admin/emails/retry)'
 );
 
 const hasRealtimeChannelWarning =
@@ -355,16 +355,19 @@ assertTest(
 );
 
 // ============================================================================
-// R26 TESTS: MailerSend Delivery Stability, Queueing, Deduplication & Diagnostics
+// R26 TESTS: Resend Delivery Stability, Queueing, Deduplication & Diagnostics
 // ============================================================================
-const hasMailerSendStabilityAndDiagnostics =
-  serverSrc.includes('function enqueueMailerSendTask') &&
+const hasResendStabilityAndDiagnostics =
+  serverSrc.includes('function enqueueResendTask') &&
+  serverSrc.includes('https://api.resend.com/emails') &&
+  serverSrc.includes('https://api.resend.com/domains') &&
   serverSrc.includes('orderEmailDedupCache') &&
   serverSrc.includes('app.get(\'/api/email/diagnostics\'') &&
   serverSrc.includes('app.post(\'/api/email/config\'') &&
   serverSrc.includes('app.post(\'/api/admin/emails/retry-all\'') &&
   serverSrc.includes('row.recipient || row.recipient_email') &&
   serverSrc.includes('skipDbLog?: boolean') &&
+  !serverSrc.toLowerCase().includes(['mailer', 'send'].join('')) &&
   homeSrc.includes('settledOrderIdsRef.current.delete(currentOrderId)') &&
   ownerSigMgrSrc.includes('getAuthHeaders') &&
   adminSrc.includes('handleSaveEmailSenderConfig') &&
@@ -372,9 +375,9 @@ const hasMailerSendStabilityAndDiagnostics =
 
 assertTest(
   'R26.1',
-  'Pengiriman email MailerSend stabil dengan antrean berurutan (anti-429), deduplikasi per order_id (anti-triple-send), auto-fallback kandidat domain/trial owner, diagnostik live, dan retry gagal 1-klik',
-  hasMailerSendStabilityAndDiagnostics,
-  'enqueueMailerSendTask + orderEmailDedupCache + /api/email/diagnostics + /api/email/config + /api/admin/emails/retry-all + normalisasi kolom recipient/sent_at di sent_emails'
+  'Seluruh integrasi email menggunakan Resend API (https://api.resend.com/emails) dengan antrean berurutan (anti-429), deduplikasi per order_id (anti-triple-send), auto-fallback onboarding@resend.dev, diagnostik live, dan retry gagal 1-klik',
+  hasResendStabilityAndDiagnostics,
+  'enqueueResendTask + orderEmailDedupCache + /api/email/diagnostics + /api/email/config + /api/admin/emails/retry-all + normalisasi kolom recipient/sent_at di sent_emails'
 );
 
 const failed = results.filter((r) => !r.passed);

@@ -41,7 +41,7 @@ export const OwnerHeader: React.FC<OwnerHeaderProps> = ({
             </span>
             <span className="text-[11px] sm:text-xs text-slate-400 font-mono flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping inline-block shrink-0"></span>
-              <span>Live Realtime Supabase & MailerSend</span>
+              <span>Live Realtime Supabase & Resend</span>
             </span>
           </div>
           <h1 className="text-xl sm:text-2xl md:text-3xl font-black font-display tracking-tight text-white flex items-center gap-2.5">

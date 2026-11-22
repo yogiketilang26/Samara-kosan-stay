@@ -5,6 +5,8 @@ import { Property, Room, NearbyAmenity, AmenityCategory } from '../../types';
 import { database } from '../../lib/supabase';
 import { 
   AMENITY_CATEGORIES, 
+  MAX_REAL_NEARBY_RADIUS_METERS,
+  getCuratedAmenitiesWithinRadius,
   getAmenitiesForProperty,
   fetchNearbyAmenitiesFromOSM
 } from '../../data/nearbyAmenities';
@@ -112,7 +114,7 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<AmenityCategory | 'all'>('all');
-  const [radiusFilter, setRadiusFilter] = useState<number>(3000); // 3000m (3km) default
+  const [radiusFilter, setRadiusFilter] = useState<number>(MAX_REAL_NEARBY_RADIUS_METERS); // 2000m (2km) default
   const [showRadiusCircle, setShowRadiusCircle] = useState(true);
   const [activeLayer, setActiveLayer] = useState<MapLayerType>('google-roadmap');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -188,7 +190,7 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
     setOsmFetchError(null);
 
     try {
-      const radiusToScan = Math.max(radiusFilter > 0 ? radiusFilter : 3000, 1500);
+      const radiusToScan = Math.min(Math.max(radiusFilter > 0 ? radiusFilter : MAX_REAL_NEARBY_RADIUS_METERS, 500), MAX_REAL_NEARBY_RADIUS_METERS);
       const results = await fetchNearbyAmenitiesFromOSM(
         activePropResolvedId,
         activePropLat,
@@ -226,32 +228,18 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
 
     const map = new Map<string, NearbyAmenity>();
 
-    // 1. Add DB amenities with strictly validated coordinates and exact Haversine distance
-    dbAmenities.forEach(a => {
+    const addVerifiedAmenity = (a: NearbyAmenity) => {
       if (!isValidCoordinate(a.lat, a.lng)) return;
       const dist = calculateDistanceMeters(propCoords.lat, propCoords.lng, a.lat, a.lng);
-      if (dist <= 0 || dist > 15000) return; // Skip if out of range
+      // Strictly cap at 0m - 2,000m (2 km) per user requirement
+      if (dist < 0 || dist > MAX_REAL_NEARBY_RADIUS_METERS) return;
 
-      map.set(`${a.name.toLowerCase().trim()}_${a.category}`, {
-        ...a,
-        lat: Number(a.lat),
-        lng: Number(a.lng),
-        distanceMeters: dist,
-        walkingTimeMinutes: Math.max(1, Math.round(dist / 75)),
-        drivingTimeMinutes: Math.max(1, Math.round(dist / 350))
-      });
-    });
-
-    // 2. Add Live OSM amenities with verified coordinates
-    osmAmenities.forEach(a => {
-      if (!isValidCoordinate(a.lat, a.lng)) return;
-      const dist = calculateDistanceMeters(propCoords.lat, propCoords.lng, a.lat, a.lng);
-      if (dist <= 0 || dist > 15000) return;
-
-      const key = `${a.name.toLowerCase().trim()}_${a.category}`;
+      const normName = a.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const key = `${normName}_${a.category}`;
       if (!map.has(key)) {
         map.set(key, {
           ...a,
+          propertyId: activeProperty.id,
           lat: Number(a.lat),
           lng: Number(a.lng),
           distanceMeters: dist,
@@ -259,9 +247,18 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
           drivingTimeMinutes: Math.max(1, Math.round(dist / 350))
         });
       }
-    });
+    };
 
-    // Amenities pool comes strictly from validated DB & OSM points with real coordinates
+    // 1. Add Google-Maps-verified real POIs within 0m - 2km around active kosan
+    getCuratedAmenitiesWithinRadius(activeProperty, MAX_REAL_NEARBY_RADIUS_METERS).forEach(addVerifiedAmenity);
+
+    // 2. Add DB amenities within 0m - 2km
+    dbAmenities.forEach(addVerifiedAmenity);
+
+    // 3. Add Live OSM amenities within 0m - 2km
+    osmAmenities.forEach(addVerifiedAmenity);
+
+    // Amenities pool comes strictly from validated points within 0m - 2km
     const all = Array.from(map.values());
     all.sort((a, b) => a.distanceMeters - b.distanceMeters);
 
@@ -1158,10 +1155,8 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
                 {[
                   { label: '500m', val: 500 },
                   { label: '1 km', val: 1000 },
-                  { label: '2 km', val: 2000 },
-                  { label: '3 km', val: 3000 },
-                  { label: '5 km', val: 5000 },
-                  { label: 'Semua', val: 0 }
+                  { label: '1.5 km', val: 1500 },
+                  { label: '2 km (Maks)', val: 2000 }
                 ].map(r => (
                   <button
                     key={r.val}
@@ -1322,7 +1317,7 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
                 <button
                   onClick={() => {
                     setSelectedCategory('all');
-                    setRadiusFilter(5000);
+                    setRadiusFilter(MAX_REAL_NEARBY_RADIUS_METERS);
                     setSearchQuery('');
                   }}
                   className="mt-2 text-xs text-[#2E6F40] font-bold uppercase hover:underline"
