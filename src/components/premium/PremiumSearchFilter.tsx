@@ -23,9 +23,18 @@ interface PremiumSearchFilterProps {
   setPriceRange: (val: number) => void;
   onlyAvailable: boolean;
   setOnlyAvailable: (val: boolean) => void;
+  selectedKosanCategory?: string;
+  setSelectedKosanCategory?: (val: string) => void;
   onClearFilters?: () => void;
   resultsCount: number;
 }
+
+const KOSAN_CATEGORIES = [
+  { id: 'all', label: 'Semua Kategori' },
+  { id: 'Compact Kos', label: 'Compact Kos' },
+  { id: 'Urban hub kos', label: 'Urban hub kos' },
+  { id: 'Companion kos', label: 'Companion kos' },
+];
 
 const renderFacilityIcon = (iconName: string) => {
   const IconComponent = (LucideIcons as any)[iconName];
@@ -51,6 +60,8 @@ export const PremiumSearchFilter: React.FC<PremiumSearchFilterProps> = ({
   setPriceRange,
   onlyAvailable,
   setOnlyAvailable,
+  selectedKosanCategory = 'all',
+  setSelectedKosanCategory,
   onClearFilters,
   resultsCount
 }) => {
@@ -102,19 +113,59 @@ export const PremiumSearchFilter: React.FC<PremiumSearchFilterProps> = ({
         </div>
       </div>
 
+      {/* Filter Per Kategori Kosan */}
+      {setSelectedKosanCategory && (
+        <div className="space-y-2 pt-2 border-t border-[#F1F5F9]">
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-bold text-[#3A444D] uppercase tracking-wider font-sans flex items-center gap-1.5">
+              <Layers size={14} className="text-[#2E6F40]" />
+              Filter Kategori Kosan
+            </label>
+            {selectedKosanCategory !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setSelectedKosanCategory('all')}
+                className="text-[11px] text-[#2E6F40] font-bold hover:underline cursor-pointer"
+              >
+                Reset Kategori
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {KOSAN_CATEGORIES.map((cat) => {
+              const isSelected = selectedKosanCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setSelectedKosanCategory(cat.id)}
+                  className={`px-4 py-2 rounded-2xl text-xs font-bold tracking-tight transition-all duration-200 border cursor-pointer flex items-center gap-1.5 ${
+                    isSelected
+                      ? 'bg-[#2E6F40] border-[#2E6F40] text-white shadow-sm'
+                      : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#475569] hover:border-[#2E6F40] hover:text-[#2E6F40] hover:bg-white'
+                  }`}
+                >
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Main Input Filters Grid */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-end pt-2">
         
         {/* Input 1: Search Keyword Input Field */}
         <div className="md:col-span-8 space-y-2">
           <label className="block text-xs font-bold text-[#3A444D] uppercase tracking-wider font-sans">
-            Kata Kunci / Cabang / Tipe Kamar
+            Kata Kunci / Kos / Tipe Kamar
           </label>
           <div className="relative">
             <Search className="absolute left-3.5 top-3.5 text-[#64748B]" size={16} />
             <input 
               type="text"
-              placeholder={searchMode === 'building' ? "Cari cabang, kota, area..." : "Cari nomor kamar, tipe (VIP/Standard), kota..."}
+              placeholder={searchMode === 'building' ? "Cari kategori kos, nama kos, area..." : "Cari nomor kamar, tipe (VIP/Standard), kategori kos..."}
               value={searchLocation}
               onChange={(e) => setSearchLocation(e.target.value)}
               className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl pl-10 pr-4 py-3 text-sm text-[#3A444D] placeholder-[#94A3B8] focus:outline-none focus:border-[#2E6F40] focus:bg-white transition-all font-medium"
@@ -334,7 +385,7 @@ export const PremiumSearchFilter: React.FC<PremiumSearchFilterProps> = ({
           <span>Fasilitas All-Inclusive termasuk Wi-Fi, laundry, token listrik, & AC.</span>
         </div>
 
-        {onClearFilters && (searchLocation || selectedType !== 'all' || searchDurationType !== 'monthly' || selectedFacilities.length > 0 || priceRange < 5000000 || onlyAvailable) && (
+        {onClearFilters && (searchLocation || selectedType !== 'all' || selectedKosanCategory !== 'all' || searchDurationType !== 'monthly' || selectedFacilities.length > 0 || priceRange < 5000000 || onlyAvailable) && (
           <button
             type="button"
             onClick={onClearFilters}

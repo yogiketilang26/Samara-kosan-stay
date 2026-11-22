@@ -654,6 +654,15 @@ export default function Admin({}: AdminProps) {
   const [journalViewMode, setJournalViewMode] = useState<'transactions' | 'double_entry'>('transactions');
   const [ledgerSearch, setLedgerSearch] = useState('');
   const [ledgerAccountFilter, setLedgerAccountFilter] = useState('all');
+  const [propertyCategoryFilter, setPropertyCategoryFilter] = useState<string>('all');
+
+  const getPropertyCategoryLabel = (name: string): string => {
+    const lower = (name || '').toLowerCase();
+    if (lower.includes('tiara')) return 'Compact Kos';
+    if (lower.includes('atika')) return 'Urban hub kos';
+    if (lower.includes('samara')) return 'Companion kos';
+    return name;
+  };
 
   // Petty cash approval workflow states
   const [pettyCashFilterStatus, setPettyCashFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
@@ -3589,9 +3598,41 @@ export default function Admin({}: AdminProps) {
               </button>
             </div>
 
+            {/* Filter Per Kategori Kosan */}
+            <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E2E8F0] p-2.5 rounded-2xl shadow-2xs text-left">
+              <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-mono px-2">Kategori Kosan:</span>
+              {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map((cat) => {
+                const isActive = propertyCategoryFilter === cat;
+                const count = cat === 'all'
+                  ? properties.length
+                  : properties.filter(p => getPropertyCategoryLabel(p.name).toLowerCase() === cat.toLowerCase()).length;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setPropertyCategoryFilter(cat)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                      isActive
+                        ? 'bg-[#0D9488] text-white border-[#0D9488] shadow-xs'
+                        : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:border-[#0D9488] hover:text-[#0D9488]'
+                    }`}
+                  >
+                    <span>{cat === 'all' ? 'Semua Kategori Kos' : cat}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                      isActive ? 'bg-white/20 text-white' : 'bg-teal-50 text-[#0D9488]'
+                    }`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="space-y-3">
               {properties.length > 0 ? (
-                properties.map(p => {
+                properties
+                  .filter(p => propertyCategoryFilter === 'all' || getPropertyCategoryLabel(p.name).toLowerCase() === propertyCategoryFilter.toLowerCase())
+                  .map(p => {
                   const pRooms = rooms.filter(r => r.property_id === p.id);
                   const airbnbRooms = pRooms.filter(r => r.is_airbnb_enabled || r.airbnb_url);
                   const effectiveAirbnbUrl = p.airbnb_url || airbnbRooms.find(r => r.airbnb_url)?.airbnb_url || '';
@@ -3601,6 +3642,9 @@ export default function Admin({}: AdminProps) {
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <h4 className="font-extrabold text-[#3A444D] font-sans text-sm">{p.name}</h4>
+                        <span className="inline-flex items-center bg-teal-50 text-[#0D9488] border border-teal-200 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold font-mono uppercase tracking-wider">
+                          {getPropertyCategoryLabel(p.name)}
+                        </span>
                         {hasAirbnb && (
                           effectiveAirbnbUrl ? (
                             <a

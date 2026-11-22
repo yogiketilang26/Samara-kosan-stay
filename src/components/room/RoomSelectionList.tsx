@@ -107,11 +107,20 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
   // Local filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPropertyId, setSelectedPropertyId] = useState<number | 'all'>('all');
+  const [selectedKosanCategory, setSelectedKosanCategory] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<RoomStatusType | 'all'>('all');
   const [selectedRoomType, setSelectedRoomType] = useState<'all' | 'Standard' | 'Deluxe' | 'Premium' | 'Premium Plus'>('all');
   const [selectedFloor, setSelectedFloor] = useState<number | 'all'>('all');
   const [sortBy, setSortBy] = useState<'number-asc' | 'number-desc' | 'price-asc' | 'price-desc' | 'floor'>('number-asc');
   const [viewMode, setViewMode] = useState<'card' | 'list'>('card');
+
+  const getPropertyCategoryLabel = (name: string): string => {
+    const lower = (name || '').toLowerCase();
+    if (lower.includes('tiara')) return 'Compact Kos';
+    if (lower.includes('atika')) return 'Urban hub kos';
+    if (lower.includes('samara')) return 'Companion kos';
+    return name;
+  };
 
   // Tenant editing modal for 'occupied' status
   const [tenantPromptRoom, setTenantPromptRoom] = useState<Room | null>(null);
@@ -144,6 +153,14 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
       if (selectedPropertyId !== 'all' && r.property_id !== selectedPropertyId) {
         return false;
       }
+      // 1b. Kategori Kosan filter
+      if (selectedKosanCategory !== 'all') {
+        const parentProp = properties.find(p => p.id === r.property_id);
+        const catLabel = getPropertyCategoryLabel(parentProp?.name || '');
+        if (catLabel.toLowerCase() !== selectedKosanCategory.toLowerCase()) {
+          return false;
+        }
+      }
       // 2. Status filter
       const roomStatus: RoomStatusType = (r.status as RoomStatusType) || 'available';
       if (selectedStatus !== 'all' && roomStatus !== selectedStatus) {
@@ -165,8 +182,9 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
         const tenantMatch = (r.current_tenant_name || '').toLowerCase().includes(q);
         const propName = properties.find(p => p.id === r.property_id)?.name.toLowerCase() || '';
         const propMatch = propName.includes(q);
+        const catMatch = getPropertyCategoryLabel(propName).toLowerCase().includes(q);
 
-        if (!numMatch && !typeMatch && !tenantMatch && !propMatch) {
+        if (!numMatch && !typeMatch && !tenantMatch && !propMatch && !catMatch) {
           return false;
         }
       }
@@ -189,7 +207,7 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
       }
       return 0;
     });
-  }, [rooms, selectedPropertyId, selectedStatus, selectedRoomType, selectedFloor, searchQuery, sortBy, properties]);
+  }, [rooms, selectedPropertyId, selectedKosanCategory, selectedStatus, selectedRoomType, selectedFloor, searchQuery, sortBy, properties]);
 
   // Handler for quick status toggle
   const handleInitiateStatusChange = (room: Room, targetStatus: RoomStatusType) => {
@@ -585,9 +603,37 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
         )}
       </div>
 
+      {/* Quick Filter Kategori Kosan Pills */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
+        <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider mr-1">Kategori Kosan:</span>
+        {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map((cat) => {
+          const count = cat === 'all'
+            ? rooms.length
+            : rooms.filter(r => {
+                const prop = properties.find(p => p.id === r.property_id);
+                return getPropertyCategoryLabel(prop?.name || '').toLowerCase() === cat.toLowerCase();
+              }).length;
+          const isActive = selectedKosanCategory === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setSelectedKosanCategory(cat)}
+              className={`px-3 py-1 rounded-lg font-bold transition-all text-xs cursor-pointer border whitespace-nowrap flex items-center gap-1.5 ${
+                isActive
+                  ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                  : 'bg-white text-[#64748B] border-[#E2E8F0] hover:bg-slate-50 hover:text-[#3A444D]'
+              }`}
+            >
+              <span>{cat === 'all' ? 'Semua Kategori Kos' : cat} ({count})</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Quick Filter Category Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-        <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider mr-1">Kategori:</span>
+        <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider mr-1">Kategori Kamar:</span>
         {(['all', 'Standard', 'Deluxe', 'Premium', 'Premium Plus'] as const).map((cat) => {
           const count = cat === 'all' ? rooms.length : rooms.filter(r => (r.room_type || 'Standard') === cat).length;
           const isActive = selectedRoomType === cat;
@@ -628,6 +674,7 @@ export const RoomSelectionList: React.FC<RoomSelectionListProps> = ({
             onClick={() => {
               setSearchQuery('');
               setSelectedPropertyId('all');
+              setSelectedKosanCategory('all');
               setSelectedStatus('all');
               setSelectedRoomType('all');
               setSelectedFloor('all');

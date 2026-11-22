@@ -265,6 +265,8 @@ export default function Home({}: HomeProps) {
 
   // Filters State (Connected with Search catalogue page)
   const [selectedType, setSelectedType] = useState<'all' | 'putra' | 'putri' | 'campur'>('all');
+  const [selectedKosanCategory, setSelectedKosanCategory] = useState<string>('all');
+  const [homeCategoryFilter, setHomeCategoryFilter] = useState<string>('all');
   const [priceRange, setPriceRange] = useState<number>(5000000);
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
   const [selectedRoomFacilities, setSelectedRoomFacilities] = useState<string[]>([]);
@@ -2074,6 +2076,8 @@ export default function Home({}: HomeProps) {
       getPropertyCategoryLabel(p.name).toLowerCase().includes(searchLocation.toLowerCase());
 
     const matchType = selectedType === 'all' || p.type === selectedType;
+    const matchKosanCategory = selectedKosanCategory === 'all' ||
+      getPropertyCategoryLabel(p.name).toLowerCase() === selectedKosanCategory.toLowerCase();
     const matchPrice = p.price <= priceRange;
 
     const pRooms = rooms.filter(r => r.property_id === p.id);
@@ -2088,7 +2092,7 @@ export default function Home({}: HomeProps) {
         )
       );
 
-    return matchLocation && matchType && matchPrice && matchAvailability && matchFacilities;
+    return matchLocation && matchType && matchKosanCategory && matchPrice && matchAvailability && matchFacilities;
   });
 
   // Filter individual rooms for direct interactive room search
@@ -2104,6 +2108,8 @@ export default function Home({}: HomeProps) {
       (r.room_type || '').toLowerCase().includes(searchLocation.toLowerCase());
 
     const matchType = selectedType === 'all' || parentProperty.type === selectedType;
+    const matchKosanCategory = selectedKosanCategory === 'all' ||
+      getPropertyCategoryLabel(parentProperty.name).toLowerCase() === selectedKosanCategory.toLowerCase();
     const matchRoomCategory = searchRoomType === 'all' || (r.room_type || 'Standard') === searchRoomType;
     const matchPrice = r.price <= priceRange;
     const matchAvailability = !onlyAvailable || isRoomAvailable(r);
@@ -2115,7 +2121,7 @@ export default function Home({}: HomeProps) {
         (parentProperty.facilities || []).some((pf: any) => pf.name.toLowerCase().includes(f.toLowerCase()))
       );
 
-    return matchLocation && matchType && matchRoomCategory && matchPrice && matchAvailability && matchFacilities;
+    return matchLocation && matchType && matchKosanCategory && matchRoomCategory && matchPrice && matchAvailability && matchFacilities;
   });
 
   // Leaflet map initialization and updates hook
@@ -2547,7 +2553,7 @@ export default function Home({}: HomeProps) {
           {standardFacilities && standardFacilities.length > 0 && (
             <div className="max-w-7xl mx-auto px-4 md:px-8 space-y-8">
               <h2 className="text-2xl md:text-3xl font-black text-brand-primary font-display tracking-tight text-left">
-                {lang === 'id' ? 'Fasilitas Standar Setiap Cabang' : 'Standard Amenities in Every Branch'}
+                {lang === 'id' ? 'Fasilitas Standar Setiap Kategori Kos' : 'Standard Amenities in Every Branch'}
               </h2>
               
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-4">
@@ -2570,18 +2576,52 @@ export default function Home({}: HomeProps) {
           )}
 
           {/* Rekomendasi Properti Terpopuler */}
-          <div id="cabang-samara-stay-section" className="max-w-6xl mx-auto px-4 space-y-12 py-12">
-            <div className="text-center space-y-2">
-              <span className="text-[10px] md:text-xs font-bold text-[#1D603A] tracking-[0.2em] uppercase font-mono">
-                {lang === 'id' ? 'LOKASI KAMI' : 'OUR LOCATIONS'}
-              </span>
-              <h2 className="text-3xl md:text-4xl font-bold text-brand-primary tracking-tight font-serif">
-                {lang === 'id' ? 'Pilih Cabang Samara Stay' : 'Select a Samara Stay Branch'}
-              </h2>
+          <div id="cabang-samara-stay-section" className="max-w-6xl mx-auto px-4 space-y-8 py-12">
+            <div className="text-center space-y-4">
+              <div className="space-y-2">
+                <span className="text-[10px] md:text-xs font-bold text-[#1D603A] tracking-[0.2em] uppercase font-mono">
+                  {lang === 'id' ? 'LOKASI KAMI' : 'OUR LOCATIONS'}
+                </span>
+                <h2 className="text-3xl md:text-4xl font-bold text-brand-primary tracking-tight font-serif">
+                  {lang === 'id' ? 'Pilihan Kos Samara Stay' : 'Select a Samara Stay Branch'}
+                </h2>
+              </div>
+
+              {/* Filter Per Kategori Kosan */}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map((cat) => {
+                  const isActive = homeCategoryFilter === cat;
+                  const count = cat === 'all'
+                    ? properties.slice(0, 4).length
+                    : properties.slice(0, 4).filter(p => getPropertyCategoryLabel(p.name).toLowerCase() === cat.toLowerCase()).length;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setHomeCategoryFilter(cat)}
+                      className={`px-4 py-2 rounded-full text-xs font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                        isActive
+                          ? 'bg-[#1D603A] text-white border-[#1D603A] shadow-sm'
+                          : 'bg-white text-brand-primary border-brand-beige hover:border-[#1D603A] hover:text-[#1D603A]'
+                      }`}
+                    >
+                      <span>{cat === 'all' ? (lang === 'id' ? 'Semua Kategori Kos' : 'All Categories') : cat}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-[#EEF7F0] text-[#1D603A]'
+                      }`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-10">
-              {properties.slice(0, 4).map((p, idx) => {
+              {properties
+                .slice(0, 4)
+                .filter(p => homeCategoryFilter === 'all' || getPropertyCategoryLabel(p.name).toLowerCase() === homeCategoryFilter.toLowerCase())
+                .map((p, idx) => {
                 const pRooms = rooms.filter(r => r.property_id === p.id);
                 const availableCount = pRooms.filter(r => isRoomAvailable(r)).length;
                 
@@ -2934,7 +2974,7 @@ export default function Home({}: HomeProps) {
                   {/* Select Dropdown untuk memilih cabang gedung kost */}
                   <div className="max-w-md mx-auto pt-4 text-left">
                     <label className="block text-xs font-bold text-[#3A444D] uppercase tracking-wider font-mono mb-2 text-center">
-                      {lang === 'id' ? 'Pilih Gedung Kost / Cabang Admin:' : 'Select Property Branch Admin:'}
+                      {lang === 'id' ? 'Pilih Gedung Kost / Informasi Admin:' : 'Select Property Branch Admin:'}
                     </label>
                     <div className="relative">
                       <select
@@ -3058,6 +3098,8 @@ export default function Home({}: HomeProps) {
             setSearchLocation={setSearchLocation}
             selectedType={selectedType}
             setSelectedType={setSelectedType}
+            selectedKosanCategory={selectedKosanCategory}
+            setSelectedKosanCategory={setSelectedKosanCategory}
             searchDurationType={searchDurationType}
             setSearchDurationType={setSearchDurationType}
             searchMode={searchMode}
@@ -3073,6 +3115,7 @@ export default function Home({}: HomeProps) {
             onClearFilters={() => {
               setSearchLocation('');
               setSelectedType('all');
+              setSelectedKosanCategory('all');
               setSearchDurationType('monthly');
               setSelectedRoomFacilities([]);
               setPriceRange(5000000);
@@ -3085,6 +3128,28 @@ export default function Home({}: HomeProps) {
             
             {/* Sisi Kiri: Daftar Card Gedung Kosan atau Kamar Langsung (col-span-7) */}
             <div className="lg:col-span-7 space-y-5 max-h-[70vh] overflow-y-auto pr-3 pl-3 py-3 bg-slate-100 border border-slate-200 rounded-3xl shadow-inner shadow-slate-100 text-left">
+              {/* Quick Filter Per Kategori Kosan */}
+              <div className="flex flex-wrap items-center gap-1.5 bg-white border border-[#E2E8F0] p-2.5 rounded-2xl shadow-2xs">
+                <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-mono px-2">Kategori Kosan:</span>
+                {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map((cat) => {
+                  const isActive = selectedKosanCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedKosanCategory(cat)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                        isActive
+                          ? 'bg-[#2E6F40] text-white border-[#2E6F40] shadow-xs'
+                          : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:border-[#2E6F40] hover:text-[#2E6F40]'
+                      }`}
+                    >
+                      <span>{cat === 'all' ? 'Semua Kategori' : cat}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               {searchMode === 'building' ? (
                 filteredProperties.length > 0 ? (
                   filteredProperties.map(p => {

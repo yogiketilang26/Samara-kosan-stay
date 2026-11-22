@@ -34,10 +34,19 @@ export default function StaffAdmin() {
   const [activeTab, setActiveTab] = useState<'rooms' | 'surveys' | 'tenants' | 'maintenance' | 'assets' | 'petty_cash' | 'shift_log'>('rooms');
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>('all');
   const [roomFilterStatus, setRoomFilterStatus] = useState<string>('all');
+  const [roomFilterKosanCategory, setRoomFilterKosanCategory] = useState<string>('all');
   const [roomFilterType, setRoomFilterType] = useState<'all' | 'Standard' | 'Deluxe' | 'Premium' | 'Premium Plus'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  const getPropertyCategoryLabel = (name: string): string => {
+    const lower = (name || '').toLowerCase();
+    if (lower.includes('tiara')) return 'Compact Kos';
+    if (lower.includes('atika')) return 'Urban hub kos';
+    if (lower.includes('samara')) return 'Companion kos';
+    return name;
+  };
 
   // 3. Operational Modals State
   // Modal: Change Room Status
@@ -200,15 +209,19 @@ export default function StaffAdmin() {
   const filteredRooms = useMemo(() => {
     return rooms.filter(room => {
       const matchProp = selectedPropertyId === 'all' || String(room.property_id) === String(selectedPropertyId);
+      const parentProp = properties.find(p => p.id === room.property_id);
+      const matchKosanCategory = roomFilterKosanCategory === 'all' ||
+        getPropertyCategoryLabel(parentProp?.name || '').toLowerCase() === roomFilterKosanCategory.toLowerCase();
       const matchStatus = roomFilterStatus === 'all' || room.status === roomFilterStatus;
       const matchType = roomFilterType === 'all' || (room.room_type || 'Standard') === roomFilterType;
       const matchSearch = !searchQuery || 
         room.room_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (room.room_type && room.room_type.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        (room.current_tenant_name && room.current_tenant_name.toLowerCase().includes(searchQuery.toLowerCase()));
-      return matchProp && matchStatus && matchType && matchSearch;
+        (room.current_tenant_name && room.current_tenant_name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+        getPropertyCategoryLabel(parentProp?.name || '').toLowerCase().includes(searchQuery.toLowerCase());
+      return matchProp && matchKosanCategory && matchStatus && matchType && matchSearch;
     });
-  }, [rooms, selectedPropertyId, roomFilterStatus, roomFilterType, searchQuery]);
+  }, [rooms, properties, selectedPropertyId, roomFilterKosanCategory, roomFilterStatus, roomFilterType, searchQuery]);
 
   // Operational Room Counts
   const roomMetrics = useMemo(() => {
@@ -1132,6 +1145,27 @@ export default function StaffAdmin() {
                 <div className="text-xs text-slate-400">
                   Menampilkan <strong className="text-white">{filteredRooms.length}</strong> unit kamar
                 </div>
+              </div>
+
+              {/* Kategori Kosan Filter Strip */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono mr-1">Kategori Kosan:</span>
+                {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map(cat => {
+                  const isActive = roomFilterKosanCategory === cat;
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => setRoomFilterKosanCategory(cat)}
+                      className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer border flex items-center gap-1.5 ${
+                        isActive
+                          ? 'bg-teal-500/20 border-teal-500/50 text-teal-300 shadow-sm'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-900'
+                      }`}
+                    >
+                      <span>{cat === 'all' ? 'Semua Kategori Kos' : cat}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Room Category Filter Strip (Standard, Deluxe, Premium, Premium Plus) */}

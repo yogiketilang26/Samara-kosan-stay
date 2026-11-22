@@ -114,6 +114,7 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
   // Search & Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<AmenityCategory | 'all'>('all');
+  const [selectedKosanCategory, setSelectedKosanCategory] = useState<string>('all');
   const [radiusFilter, setRadiusFilter] = useState<number>(MAX_REAL_NEARBY_RADIUS_METERS); // 2000m (2km) default
   const [showRadiusCircle, setShowRadiusCircle] = useState(true);
   const [activeLayer, setActiveLayer] = useState<MapLayerType>('google-roadmap');
@@ -1348,24 +1349,53 @@ export const PropertyMapView: React.FC<PropertyMapViewProps> = ({
       {/* DESKRIPSI & KETERSEDIAAN KAMAR MASING-MASING KOS (FRONT-PAGE STYLE) */}
       {/* ===================================================================== */}
       <div className="pt-2 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-[#E2E8F0] pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#E2E8F0] pb-4">
           <div className="text-left space-y-1">
             <span className="text-[10px] font-bold text-[#1D603A] tracking-[0.2em] uppercase font-mono block">
-              {lang === 'id' ? 'INFORMASI CABANG & KETERSEDIAAN UNIT' : 'BRANCH OVERVIEW & ROOM AVAILABILITY'}
+              {lang === 'id' ? 'INFORMASI KOS & KETERSEDIAAN UNIT' : 'PROPERTY OVERVIEW & ROOM AVAILABILITY'}
             </span>
             <h3 className="text-xl sm:text-2xl font-extrabold text-[#1E293B] tracking-tight font-serif">
               {lang === 'id' ? 'Deskripsi & Ketersediaan Kamar Masing-Masing Kos' : 'Property Description & Room Availability'}
             </h3>
           </div>
-          <p className="text-xs text-[#64748B] font-medium">
-            {lang === 'id'
-              ? 'Pilih "Selengkapnya" untuk membuka halaman detail lengkap masing-masing kos.'
-              : 'Click "More Details" to open the full detail page for each boarding house.'}
-          </p>
+
+          {/* Filter per Kategori Kosan */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold text-[#64748B] uppercase tracking-wider font-mono mr-1">
+              {lang === 'id' ? 'Kategori Kosan:' : 'Category:'}
+            </span>
+            {(['all', 'Compact Kos', 'Urban hub kos', 'Companion kos'] as const).map((cat) => {
+              const isActive = selectedKosanCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setSelectedKosanCategory(cat);
+                    if (cat !== 'all') {
+                      const matched = properties.find(
+                        p => getPropertyCategoryLabel(p.name).toLowerCase() === cat.toLowerCase()
+                      );
+                      if (matched) handleFlyToProperty(matched);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                    isActive
+                      ? 'bg-[#2E6F40] text-white border-[#2E6F40] shadow-xs'
+                      : 'bg-white text-[#475569] border-[#E2E8F0] hover:border-[#2E6F40] hover:text-[#2E6F40]'
+                  }`}
+                >
+                  {cat === 'all' ? (lang === 'id' ? 'Semua Kategori' : 'All Categories') : cat}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {properties.map((p, idx) => {
+          {properties
+            .filter(p => selectedKosanCategory === 'all' || getPropertyCategoryLabel(p.name).toLowerCase() === selectedKosanCategory.toLowerCase())
+            .map((p, idx) => {
             const pRooms = rooms.filter(r => r.property_id === p.id);
             const availableRooms = pRooms.filter(
               r => r.status === 'available' || (r.status as string) === 'ready' || !r.status
