@@ -434,9 +434,6 @@ export interface PropertyDetailViewProps {
   activeRoom?: Room | null;
   /** Standard facilities configured in system settings */
   standardFacilities?: StandardFacility[];
-  /** Image upload state & handler */
-  uploadingImage?: boolean;
-  onUploadDetailImage?: (e: React.ChangeEvent<HTMLInputElement>, imageIndex: number) => void;
   /** Callbacks for navigation & actions */
   onBackToHome?: () => void;
   onOpenSearchCatalog?: () => void;
@@ -456,8 +453,6 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
   rooms: roomsFromParent,
   activeRoom = null,
   standardFacilities = [],
-  uploadingImage = false,
-  onUploadDetailImage,
   onBackToHome,
   onOpenSearchCatalog,
   onOpenFullMap,
@@ -686,29 +681,6 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
           <div className="absolute top-3 left-3 sm:top-4 sm:left-4 bg-black/70 backdrop-blur-sm border border-slate-800 text-white px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl text-[10px] font-extrabold uppercase font-mono tracking-wider">
             {renamedCategoryLabel}
           </div>
-
-          {/* Subtle Admin Image Uploader Trigger on Hover */}
-          {onUploadDetailImage && (
-            <div
-              className="absolute top-3 right-3 sm:top-4 sm:right-4 z-10 opacity-0 group-hover:opacity-100 transition-opacity"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <label
-                className="bg-slate-950/80 hover:bg-[#2E6F40] text-white px-2.5 py-1.5 rounded-xl text-[10px] font-extrabold uppercase font-mono tracking-wider shadow-md transition-all cursor-pointer flex items-center gap-1.5"
-                title="Upload Foto Utama"
-              >
-                <UploadCloud size={12} />
-                <span className="hidden sm:inline">{uploadingImage ? 'Mengunggah...' : 'Ubah Foto'}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploadingImage}
-                  onChange={(e) => onUploadDetailImage(e, -1)}
-                />
-              </label>
-            </div>
-          )}
         </div>
 
         {/* Grid of 4 Smaller Photos (Responsive 2x2 grid on tablet/laptop, 4-col strip on mobile) */}
@@ -752,34 +724,12 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
                     </>
                   ) : (
                     <div className="flex flex-col items-center justify-center p-3 text-center">
-                      <UploadCloud
+                      <Building2
                         size={20}
-                        className="mb-1 text-slate-500 group-hover:text-emerald-400 transition-colors"
+                        className="mb-1 text-slate-500"
                       />
                       <span className="text-[10px] font-bold text-slate-400">{label}</span>
-                      <span className="text-[9px] text-slate-500">Belum diunggah</span>
-                    </div>
-                  )}
-
-                  {/* Admin Image Uploader Trigger for Gallery */}
-                  {onUploadDetailImage && (
-                    <div
-                      className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-10"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <label
-                        className="bg-slate-950/80 hover:bg-[#2E6F40] text-white p-2 rounded-lg shadow-md cursor-pointer flex items-center justify-center transition-colors"
-                        title="Unggah Foto Galeri"
-                      >
-                        <UploadCloud size={12} />
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          disabled={uploadingImage}
-                          onChange={(e) => onUploadDetailImage(e, idx)}
-                        />
-                      </label>
+                      <span className="text-[9px] text-slate-500">Galeri Hunian</span>
                     </div>
                   )}
                 </div>

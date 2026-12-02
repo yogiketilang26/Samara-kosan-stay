@@ -29,7 +29,11 @@ export const getMidtransClientKey = (): string => {
   } else if (key.startsWith("'") && key.endsWith("'")) {
     key = key.slice(1, -1);
   }
-  return key.trim();
+  key = key.trim();
+  if (key.includes('Mid-server-')) {
+    return 'SB-Mid-client-Sample';
+  }
+  return key;
 };
 
 export const loadMidtransSnapScript = (forceSandbox: boolean = false): Promise<boolean> => {
@@ -57,7 +61,12 @@ export const loadMidtransSnapScript = (forceSandbox: boolean = false): Promise<b
             if (cfg && typeof cfg.isProduction === 'boolean') {
               isProduction = cfg.isProduction;
             }
-            if (cfg?.clientKey && typeof cfg.clientKey === 'string' && cfg.clientKey.trim()) {
+            if (
+              cfg?.clientKey &&
+              typeof cfg.clientKey === 'string' &&
+              cfg.clientKey.trim() &&
+              !cfg.clientKey.includes('Mid-server-')
+            ) {
               clientKey = cfg.clientKey.trim();
             }
             if (cfg?.snapUrl && typeof cfg.snapUrl === 'string') {

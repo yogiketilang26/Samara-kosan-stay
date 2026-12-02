@@ -118,7 +118,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
   const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
 
-  // Resend Direct Email Test State
+  // MailerSend Direct Email Test State
   const [testEmail, setTestEmail] = useState<string>('yogiketilang33@gmail.com');
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailSendStatus, setEmailSendStatus] = useState<{ status: 'idle' | 'success' | 'error'; message?: string }>({ status: 'idle' });
@@ -353,7 +353,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
     }
   };
 
-  // Test Resend Signature Delivery
+  // Test MailerSend Signature Delivery
   const handleSendTestSignatureEmail = async () => {
     if (!testEmail || !testEmail.includes('@')) {
       alert('Masukkan alamat email tujuan yang valid.');
@@ -389,7 +389,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
             </div>
             <div class="content">
               <p>Halo <strong>${ownerName}</strong>,</p>
-              <p>Ini adalah konfirmasi bahwa Tanda Tangan Digital resmi Anda untuk pengelolaan unit dan pengesahan kontrak sewa Samara Stay telah aktif dan tersinkronisasi di server database Supabase & Resend.</p>
+              <p>Ini adalah konfirmasi bahwa Tanda Tangan Digital resmi Anda untuk pengelolaan unit dan pengesahan kontrak sewa Samara Stay telah aktif dan tersinkronisasi di server database Supabase & MailerSend.</p>
               
               <div class="sig-card">
                 <p style="margin: 0 0 10px; font-size: 11px; font-weight: bold; color: #64748b; text-transform: uppercase; letter-spacing: 1px;">Spesimen Tanda Tangan & Stempel Resmi</p>
@@ -408,7 +408,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
               </div>
             </div>
             <div class="footer">
-              <p style="margin: 0;">© ${new Date().getFullYear()} Samara Stay • Sistem Otomatisasi Tanda Tangan Digital & Resend</p>
+              <p style="margin: 0;">© ${new Date().getFullYear()} Samara Stay • Sistem Otomatisasi Tanda Tangan Digital & MailerSend</p>
             </div>
           </div>
         </body>
@@ -433,12 +433,12 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
       if (response.ok && resData.success && resData.emailSent !== false) {
         setEmailSendStatus({
           status: 'success',
-          message: `Email spesimen TTD berhasil dikirim via Resend ke ${testEmail}!`
+          message: `Email spesimen TTD berhasil dikirim via MailerSend ke ${testEmail}!`
         });
       } else {
         setEmailSendStatus({
           status: 'error',
-          message: `Gagal mengirim email: ${resData.message || 'Periksa konfigurasi RESEND_API_KEY'}`
+          message: `Gagal mengirim email: ${resData.message || 'Periksa konfigurasi MAILERSEND_API_KEY'}`
         });
       }
     } catch (err: any) {
@@ -477,7 +477,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
 
       let emailStatusMsg = 'Tidak ada email penyewa tertera.';
 
-      // 3. Send Countersigned Contract Email via Resend if tenant email exists
+      // 3. Send Countersigned Contract Email via MailerSend if tenant email exists
       if (tenantEmail && tenantEmail.includes('@')) {
         try {
           const isThirdParty = Boolean(booking.is_for_other && booking.occupant_name && booking.occupant_name.trim());
@@ -589,9 +589,9 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
 
           const mailResData = await emailRes.json();
           if (emailRes.ok && mailResData.success && mailResData.emailSent !== false) {
-            emailStatusMsg = `Email kontrak sah berhasil dikirim via Resend ke ${tenantEmail}!`;
+            emailStatusMsg = `Email kontrak sah berhasil dikirim via MailerSend ke Penyewa (${tenantEmail}) & Admin!`;
           } else {
-            emailStatusMsg = `Kontrak disahkan di database, namun email gagal: ${mailResData.message || 'Resend belum aktif'}`;
+            emailStatusMsg = `Kontrak disahkan di database, namun email gagal: ${mailResData.message || 'MailerSend belum aktif'}`;
           }
         } catch (e: any) {
           emailStatusMsg = `Kontrak disahkan di database (gagal kirim email: ${e.message})`;
@@ -643,7 +643,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
             <div className="flex items-center gap-2.5">
               <span className="px-3 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-full text-[10px] font-extrabold tracking-wider uppercase flex items-center gap-1.5 font-mono">
                 <ShieldCheck size={13} className="text-emerald-400" />
-                Realtime Supabase & Resend Connected
+                Realtime Supabase & MailerSend Connected
               </span>
               <span className="px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full text-[10px] font-bold font-mono">
                 Official Seal
@@ -996,7 +996,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
             </div>
           </div>
 
-          {/* RIGHT: Live Specimen Stamp Preview & Resend Direct Test (5 Cols) */}
+          {/* RIGHT: Live Specimen Stamp Preview & MailerSend Direct Test (5 Cols) */}
           <div className="lg:col-span-5 space-y-6">
             
             {/* Live Specimen Preview Card */}
@@ -1053,13 +1053,13 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
                 </div>
               </div>
 
-              {/* RESEND DIRECT TEST INTEGRATION CARD */}
+              {/* MAILERSEND DIRECT TEST INTEGRATION CARD */}
               <div className="bg-slate-900 text-white rounded-2xl p-5 space-y-3 shadow-md">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Mail size={15} className="text-emerald-400" />
                     <h4 className="text-xs font-black uppercase tracking-wider font-mono text-emerald-300">
-                      Uji Kirim TTD via Resend
+                      Uji Kirim TTD via MailerSend
                     </h4>
                   </div>
                   <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono font-bold">
@@ -1068,7 +1068,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
                 </div>
 
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  Kirimkan sertifikat spesimen tanda tangan resmi ini ke alamat email Anda untuk memvalidasi integrasi <strong>Resend API</strong>.
+                  Kirimkan sertifikat spesimen tanda tangan resmi ini ke alamat email Anda untuk memvalidasi integrasi <strong>MailerSend API</strong>.
                 </p>
 
                 <div className="space-y-2">
@@ -1454,7 +1454,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
                   <strong className="text-[#2E6F40] font-mono text-sm">{formatRupiah(selectedBookingForSign.total_price)}</strong>
                 </div>
                 <div className="flex justify-between py-1">
-                  <span className="text-slate-500">Email Penyewa (Resend):</span>
+                  <span className="text-slate-500">Email Penyewa (MailerSend):</span>
                   <strong className="text-slate-900 font-mono">{selectedBookingForSign.email || 'Tidak terdaftar'}</strong>
                 </div>
               </div>
@@ -1506,7 +1506,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
               <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900 flex items-start gap-2">
                 <ShieldCheck size={16} className="text-emerald-600 shrink-0 mt-0.5" />
                 <p>
-                  Dokumen ini telah <strong>disahkan secara otomatis oleh sistem</strong> saat transaksi Midtrans berhasil. Salinan invoice dan surat perjanjian sewa telah terkirim ke email penyewa via <strong>Resend</strong>. Anda dapat mengirim ulang salinan dokumen jika diperlukan.
+                  Dokumen ini telah <strong>disahkan secara otomatis oleh sistem</strong> saat transaksi Midtrans berhasil. Salinan invoice dan surat perjanjian sewa telah terkirim otomatis ke email Penyewa & Admin via <strong>MailerSend</strong>. Anda dapat mengirim ulang salinan dokumen jika diperlukan.
                 </p>
               </div>
 
@@ -1533,7 +1533,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
                 ) : (
                   <Send size={14} />
                 )}
-                <span>Kirim Ulang Salinan Dokumen via Resend</span>
+                <span>Kirim Ulang Salinan Dokumen via MailerSend</span>
               </button>
             </div>
 
@@ -1542,7 +1542,7 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 2: ENDORSE SUCCESS & RESEND RECEIPT MODAL                           */}
+      {/* MODAL 2: ENDORSE SUCCESS & MAILERSEND RECEIPT MODAL                       */}
       {/* ========================================================================= */}
       {endorseSuccessModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">

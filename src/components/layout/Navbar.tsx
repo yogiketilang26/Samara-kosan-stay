@@ -132,11 +132,12 @@ export default function Navbar({ currentView, setView, onRefresh }: NavbarProps)
         {/* Left: Brand Identity + Desktop Quick Links */}
         <div className="flex items-center gap-4 xl:gap-7 min-w-0">
           <div className="flex items-center gap-2.5 sm:gap-3 cursor-pointer shrink-0" onClick={switchToUser}>
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white flex items-center justify-center text-[#2E6F40] select-none shadow-md border border-white/10 shrink-0">
-              <svg viewBox="0 0 100 100" className="w-6 h-6 sm:w-7 sm:h-7" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M 15 48 Q 50 20 85 48 Z" fill="currentColor" />
-                <path d="M 25 50 Q 50 39 75 50 L 75 74 Q 75 78 71 75 L 58 64 Q 50 57 42 64 L 29 75 Q 25 78 25 74 Z" fill="currentColor" />
-              </svg>
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white flex items-center justify-center text-[#2E6F40] select-none shadow-md border border-white/10 shrink-0 overflow-hidden">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_8t5yl98t5yl98t5y__1__d939f7ab.jpg"
+                alt="Samara Stay Logo"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div>
               <div className="flex items-center gap-1.5">

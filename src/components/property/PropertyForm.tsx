@@ -10,6 +10,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { createGoogleMapsRoadmapLayer, createOsmStandardTileLayer, GOOGLE_ATTRIBUTION, OSM_ATTRIBUTION } from '../../utils/mapTiles';
 import { parseGoogleMapsCoordinates, normalizeCoordinatePair } from '../../utils/mapCoordinates';
+import { useAuth } from '../../hooks/useAuth';
 
 const renderIcon = (iconName: string) => {
   const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.HelpCircle;
@@ -29,6 +30,11 @@ export const PropertyForm: React.FC<PropertyFormProps> = ({
   onCancel,
   isSaving = false
 }) => {
+  const { user } = useAuth();
+  const rawRole = String(user?.raw_role || user?.role || '').trim().toLowerCase();
+  const simulatedRole = typeof window !== 'undefined' ? (localStorage.getItem('samara_simulated_role') || '').trim().toLowerCase() : '';
+  const canUploadImages = ['admin', 'super', 'super_admin', 'anak_owner', 'anak owner'].includes(rawRole) || simulatedRole === 'anak_owner';
+
   const [formData, setFormData] = useState({
     name: '',
     address: '',
@@ -274,6 +280,11 @@ export const PropertyForm: React.FC<PropertyFormProps> = ({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canUploadImages) {
+      alert("Hanya Admin, Super Admin, dan Anak Owner yang dapat mengunggah gambar properti.");
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 20 * 1024 * 1024) {
@@ -334,6 +345,11 @@ export const PropertyForm: React.FC<PropertyFormProps> = ({
   };
 
   const handleGalleryFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canUploadImages) {
+      alert("Hanya Admin, Super Admin, dan Anak Owner yang dapat mengunggah gambar galeri properti.");
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
+      return;
+    }
     const files = e.target.files;
     if (files && files.length > 0) {
       setIsUploadingGallery(true);

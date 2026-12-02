@@ -419,67 +419,11 @@ export default function Home({}: HomeProps) {
   // Detailed room popup states
   const [selectedRoomForDetail, setSelectedRoomForDetail] = useState<Room | null>(null);
   const [activeDetailImageIndex, setActiveDetailImageIndex] = useState(0);
-  const [uploadingImage, setUploadingImage] = useState<boolean>(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setActiveDetailImageIndex(0);
   }, [selectedRoomForDetail]);
-
-  const handleUploadDetailImage = async (e: React.ChangeEvent<HTMLInputElement>, imageIndex: number) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeProperty) return;
-    
-    if (file.size > 20 * 1024 * 1024) {
-      alert("Ukuran gambar maksimal adalah 20MB!");
-      return;
-    }
-    
-    try {
-      setUploadingImage(true);
-      const result = await uploadToSupabaseStorage(
-        file,
-        'property-images',
-        `prop_${activeProperty.name || 'detail'}`,
-        { maxLongestSide: 1920, quality: 0.92 }
-      );
-      const imageUrl = result.publicUrl;
-      
-      let updatedProperty: Property;
-      if (imageIndex === -1) {
-        // Main photo
-        updatedProperty = {
-          ...activeProperty,
-          image_url: imageUrl
-        };
-      } else {
-        // Gallery photo
-        const updatedImages = [...(activeProperty.images || [])];
-        // Ensure there is room
-        while (updatedImages.length <= imageIndex) {
-          updatedImages.push("");
-        }
-        updatedImages[imageIndex] = imageUrl;
-        updatedProperty = {
-          ...activeProperty,
-          images: updatedImages
-        };
-      }
-      
-      const saved = await database.saveProperty(updatedProperty);
-      setActiveProperty(saved);
-      
-      // Update properties list so changes propagate back to list views instantly
-      setProperties(prev => prev.map(p => p.id === saved.id ? saved : p));
-      
-      alert("Gambar HD berhasil di-upload dan disimpan ke Storage!");
-    } catch (err: any) {
-      console.error("Error uploading image:", err);
-      alert("Gagal meng-upload gambar ke Storage. " + (err?.message || ''));
-    } finally {
-      setUploadingImage(false);
-    }
-  };
 
   useEffect(() => {
     const sett = settingsData && settingsData.length > 0 ? settingsData[0] : null;
@@ -3512,8 +3456,6 @@ export default function Home({}: HomeProps) {
           rooms={rooms}
           activeRoom={activeRoom}
           standardFacilities={standardFacilities}
-          uploadingImage={uploadingImage}
-          onUploadDetailImage={handleUploadDetailImage}
           onBackToHome={() => {
             setSearchLocation('');
             setUserPage('home');

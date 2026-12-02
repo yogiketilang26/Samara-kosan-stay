@@ -5,6 +5,7 @@ import { uploadToSupabaseStorage } from '../../utils/storageUploader';
 import { UploadCloud, Trash2, Image, Loader2 } from 'lucide-react';
 import { database } from '../../lib/supabase';
 import * as LucideIcons from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
 
 const renderIcon = (iconName: string) => {
   const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.HelpCircle;
@@ -24,6 +25,11 @@ export const RoomForm: React.FC<RoomFormProps> = ({
   onSave,
   onCancel
 }) => {
+  const { user } = useAuth();
+  const rawRole = String(user?.raw_role || user?.role || '').trim().toLowerCase();
+  const simulatedRole = typeof window !== 'undefined' ? (localStorage.getItem('samara_simulated_role') || '').trim().toLowerCase() : '';
+  const canUploadImages = ['admin', 'super', 'super_admin', 'anak_owner', 'anak owner'].includes(rawRole) || simulatedRole === 'anak_owner';
+
   const [formData, setFormData] = useState({
     property_id: properties[0]?.id || 1,
     room_number: '',
@@ -102,6 +108,11 @@ export const RoomForm: React.FC<RoomFormProps> = ({
   }, [room, properties]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canUploadImages) {
+      alert("Hanya Admin, Super Admin, dan Anak Owner yang dapat mengunggah gambar kamar.");
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 20 * 1024 * 1024) {
@@ -162,6 +173,11 @@ export const RoomForm: React.FC<RoomFormProps> = ({
   };
 
   const handleGalleryFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canUploadImages) {
+      alert("Hanya Admin, Super Admin, dan Anak Owner yang dapat mengunggah gambar galeri kamar.");
+      if (galleryInputRef.current) galleryInputRef.current.value = '';
+      return;
+    }
     const files = e.target.files;
     if (files && files.length > 0) {
       setIsUploadingGallery(true);

@@ -180,7 +180,7 @@ const readmeSrc = readSrc('README.md');
 const hasBootCheck =
   serverSrc.includes('const runProductionBootChecks = () =>') &&
   serverSrc.includes('[BOOT CHECK R20 - MIDTRANS MISMATCH]') &&
-  serverSrc.includes('[BOOT CHECK R20 - RESEND DOMAIN]') &&
+  serverSrc.includes('[BOOT CHECK R20 - MAILERSEND DOMAIN]') &&
   serverSrc.includes('[BOOT CHECK R20 - APP_URL]') &&
   serverSrc.includes('[BOOT CHECK R20 - EMAIL WHITELIST]') &&
   serverSrc.includes('[BOOT CHECK R20 - AUTH]');
@@ -189,20 +189,20 @@ assertTest(
   'R20.1',
   'Pemeriksaan boot produksi mencatat peringatan jelas tanpa membocorkan nilai secret',
   hasBootCheck,
-  'runProductionBootChecks() memeriksa MIDTRANS_IS_PRODUCTION vs SB-Mid-, RESEND_FROM_EMAIL, APP_URL, email whitelist, dan REQUIRE_EMAIL_CONFIRMED'
+  'runProductionBootChecks() memeriksa MIDTRANS_IS_PRODUCTION vs SB-Mid-, MAILERSEND_FROM_EMAIL, APP_URL, email whitelist, dan REQUIRE_EMAIL_CONFIRMED'
 );
 
 const hasEmailFailureAndRetry =
-  serverSrc.includes("warning_code: 'RESEND_DOMAIN_UNVERIFIED'") &&
+  serverSrc.includes("warning_code: 'MAILERSEND_DOMAIN_UNVERIFIED'") &&
   serverSrc.includes('emailSent: false') &&
   serverSrc.includes("app.post('/api/admin/emails/retry'") &&
   adminSrc.includes('handleRetryFailedEmail');
 
 assertTest(
   'R20.2',
-  'Email gagal (RESEND_DOMAIN_UNVERIFIED) tercatat status="failed" di sent_emails, tidak klaim terkirim, dan dapat di-retry dari Admin',
+  'Email gagal (MAILERSEND_DOMAIN_UNVERIFIED) tercatat status="failed" di sent_emails, tidak klaim terkirim, dan dapat di-retry dari Admin',
   hasEmailFailureAndRetry,
-  '/api/email/send mengembalikan success:false, emailSent:false, status:"failed" saat domain belum terverifikasi di Resend dan Admin memiliki tabel riwayat sent_emails + tombol Kirim Ulang (/api/admin/emails/retry)'
+  '/api/email/send mengembalikan success:false, emailSent:false, status:"failed" saat domain belum terverifikasi di MailerSend dan Admin memiliki tabel riwayat sent_emails + tombol Kirim Ulang (/api/admin/emails/retry)'
 );
 
 const hasRealtimeChannelWarning =
@@ -355,19 +355,20 @@ assertTest(
 );
 
 // ============================================================================
-// R26 TESTS: Resend Delivery Stability, Queueing, Deduplication & Diagnostics
+// R26 TESTS: MailerSend Delivery Stability, Queueing, Deduplication & Dual Delivery (Penyewa + Admin)
 // ============================================================================
-const hasResendStabilityAndDiagnostics =
-  serverSrc.includes('function enqueueResendTask') &&
-  serverSrc.includes('https://api.resend.com/emails') &&
-  serverSrc.includes('https://api.resend.com/domains') &&
+const hasMailerSendStabilityAndDualDelivery =
+  serverSrc.includes('function enqueueMailerSendTask') &&
+  serverSrc.includes('https://api.mailersend.com/v1/email') &&
+  serverSrc.includes('https://api.mailersend.com/v1/domains') &&
+  serverSrc.includes('function getActiveAdminNotificationEmails') &&
+  serverSrc.includes('[API MAILERSEND DUAL-DELIVERY]') &&
   serverSrc.includes('orderEmailDedupCache') &&
   serverSrc.includes('app.get(\'/api/email/diagnostics\'') &&
   serverSrc.includes('app.post(\'/api/email/config\'') &&
   serverSrc.includes('app.post(\'/api/admin/emails/retry-all\'') &&
   serverSrc.includes('row.recipient || row.recipient_email') &&
   serverSrc.includes('skipDbLog?: boolean') &&
-  !serverSrc.toLowerCase().includes(['mailer', 'send'].join('')) &&
   homeSrc.includes('settledOrderIdsRef.current.delete(currentOrderId)') &&
   ownerSigMgrSrc.includes('getAuthHeaders') &&
   adminSrc.includes('handleSaveEmailSenderConfig') &&
@@ -375,18 +376,38 @@ const hasResendStabilityAndDiagnostics =
 
 assertTest(
   'R26.1',
-  'Seluruh integrasi email menggunakan Resend API (https://api.resend.com/emails) dengan antrean berurutan (anti-429), deduplikasi per order_id (anti-triple-send), auto-fallback onboarding@resend.dev, diagnostik live, dan retry gagal 1-klik',
-  hasResendStabilityAndDiagnostics,
-  'enqueueResendTask + orderEmailDedupCache + /api/email/diagnostics + /api/email/config + /api/admin/emails/retry-all + normalisasi kolom recipient/sent_at di sent_emails'
+  'Seluruh integrasi email menggunakan MailerSend API (https://api.mailersend.com/v1/email) dengan pengiriman ganda otomatis ke Penyewa & Admin, antrean berurutan (anti-429), deduplikasi per (order_id, recipient), diagnostik live, dan retry gagal 1-klik',
+  hasMailerSendStabilityAndDualDelivery,
+  'enqueueMailerSendTask + getActiveAdminNotificationEmails + orderEmailDedupCache + /api/email/diagnostics + /api/email/config + /api/admin/emails/retry-all'
 );
+
+// ============================================================================
+// R27 TESTS: Midtrans Webhook & MailerSend Email End-to-End Pipeline Hardening
+// ============================================================================
+const hasWebhookAndEmailHardening =
+  serverSrc.includes("!k.includes('Mid-server-')") &&
+  midtransLibSrc.includes("!cfg.clientKey.includes('Mid-server-')") &&
+  serverSrc.includes("orderId.startsWith('payment_notif_test_')") &&
+  serverSrc.includes('MAILERSEND_RUNTIME_CONFIG_FILE') &&
+  serverSrc.includes('persistRuntimeEmailConfig()') &&
+  serverSrc.includes('[MAILERSEND ATTACHMENT FALLBACK]');
+
+assertTest(
+  'R27.1',
+  'Hardening Webhook Midtrans & Pipeline Email MailerSend (proteksi Client Key dari Server Key, dukungan Test Notification URL Midtrans, fallback skema hold kamar, persistensi konfigurasi MailerSend lintas restart, dan auto-fallback lampiran tanda tangan)',
+  hasWebhookAndEmailHardening,
+  'Proteksi Mid-client vs Mid-server di /api/midtrans/config + dukungan payment_notif_test_ di /api/midtrans/webhook + persistRuntimeEmailConfig + fallback lampiran inline MailerSend'
+);
+
 
 const failed = results.filter((r) => !r.passed);
 console.log(`\n============================================================`);
-console.log(`RINGKASAN VERIFIKASI R17–R26: ${results.length - failed.length}/${results.length} LULUS`);
+console.log(`RINGKASAN VERIFIKASI R17–R27: ${results.length - failed.length}/${results.length} LULUS`);
 console.log(`============================================================`);
 if (failed.length > 0) {
   process.exit(1);
 }
+
 
 
 

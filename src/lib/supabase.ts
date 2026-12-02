@@ -1312,8 +1312,10 @@ export async function safeSupabaseUpsert(table: string, payload: any, id?: any) 
           break;
         }
       }
-      // If RLS blocked client-side anon insert/update on admin tables, proxy through secure server admin endpoint
-      if (result.error && (result.error.code === '42501' || result.error.message?.includes('row-level security'))) {
+      if (
+        (result.error && (result.error.code === '42501' || result.error.message?.includes('row-level security'))) ||
+        ((table === 'bookings' || table === 'surveys') && (!result.data || result.data.length === 0))
+      ) {
         if (table === 'rooms') {
           try {
             const headers = await getAuthHeaders();
