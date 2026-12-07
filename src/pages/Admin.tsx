@@ -38,6 +38,7 @@ import { egressGuard } from '../lib/egressGuard';
 import { can, canManageRole, canAssignProperty, canAccessProperty, maskNik, UserRole } from '../lib/permissions';
 import { formatRupiah } from '../utils/formatCurrency';
 import { calculateLeaseRemaining, getRoomLeaseStatus } from '../utils/leaseDuration';
+import { confirmAction } from '../context/NotificationContext';
 import {
   calculateOccupancy,
   calculateTotalInflow,
@@ -920,7 +921,7 @@ export default function Admin({}: AdminProps) {
 
   // Handle Petty Cash Approval & Automatic Financial Transaction creation
   const handleApprovePettyCash = async (req: PettyCashRequest) => {
-    if (!confirm(`Apakah Anda yakin ingin menyetujui pengajuan Kas Kecil oleh ${req.applicant} sebesar ${formatRupiah(req.amount)}?\n\nSistem akan otomatis mencatat entri financial_transaction, jurnal buku besar, dan memotong saldo Kas Kecil (1000).`)) {
+    if (!(await confirmAction(`Apakah Anda yakin ingin menyetujui pengajuan Kas Kecil oleh ${req.applicant} sebesar ${formatRupiah(req.amount)}?\n\nSistem akan otomatis mencatat entri financial_transaction, jurnal buku besar, dan memotong saldo Kas Kecil (1000).`))) {
       return;
     }
 
@@ -4058,7 +4059,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                       <button
                         type="button"
                         onClick={async () => {
-                          if (!window.confirm(`Hapus jadwal survey untuk ${s.tenant_name}?`)) return;
+                          if (!(await confirmAction(`Hapus jadwal survey untuk ${s.tenant_name}?`))) return;
                           try {
                             await database.deleteSurvey(s.id);
                             setSurveys(prev => prev.filter(item => item.id !== s.id));
@@ -5169,7 +5170,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                   <div className="pt-2 border-t border-slate-200/60 flex justify-end">
                                     <button
                                       onClick={async () => {
-                                        const confirmUnmatch = window.confirm(
+                                        const confirmUnmatch = await confirmAction(
                                           `Apakah Anda yakin ingin membatalkan rekonsiliasi Match #${m.id}?\n\nTindakan ini akan:\n1. Membalikkan jurnal DR 1010 / CR 1200 ke DR 1200 / CR 1010 secara otomatis.\n2. Mengembalikan status mutasi bank ke belum cocok (unmatched).\n3. Mengembalikan saldo piutang kliring Midtrans #${m.clearing_transaction_id}.`
                                         );
                                         if (!confirmUnmatch) return;
@@ -5432,7 +5433,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                  </button>
                                  <button
                                    onClick={async () => {
-                                     if (confirm(`Apakah Anda yakin ingin melakukan penghapusan (Write-off) piutang untuk invoice ${p.id}? Ini akan memposting jurnal koreksi otomatis.`)) {
+                                     if (await confirmAction(`Apakah Anda yakin ingin melakukan penghapusan (Write-off) piutang untuk invoice ${p.id}? Ini akan memposting jurnal koreksi otomatis.`)) {
                                        try {
                                          await database.recordFinancialExpense(5100, 1100, p.amount, `Penghapusan Piutang Usaha - Tenant ${p.tenant_name} Inv ${p.id}`, "Penyesuaian Piutang");
                                          database.logActivity("System Finance", "WRITE_OFF_PIUTANG", `Write-off piutang tenant ${p.tenant_name} nominal Rp ${p.amount}`);
@@ -5656,7 +5657,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                  <button
                                    type="button"
                                    onClick={async () => {
-                                     if (!window.confirm(`Hapus Purchase Order PO-#${po.id} (${po.items})?`)) return;
+                                     if (!(await confirmAction(`Hapus Purchase Order PO-#${po.id} (${po.items})?`))) return;
                                      try {
                                        await database.deletePurchaseOrder(po.id);
                                        setPurchaseOrders(prev => prev.filter(p => p.id !== po.id));
@@ -5769,7 +5770,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                    <button
                                      type="button"
                                      onClick={async () => {
-                                       if (!window.confirm(`Hapus barang inventaris "${item.name}"?`)) return;
+                                       if (!(await confirmAction(`Hapus barang inventaris "${item.name}"?`))) return;
                                        try {
                                          await database.deleteInventoryItem(item.id);
                                          setInventoryItems(prev => prev.filter(i => i.id !== item.id));
@@ -5829,7 +5830,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                  <button
                                    type="button"
                                    onClick={async () => {
-                                     if (!window.confirm(`Hapus vendor "${v.name}"?`)) return;
+                                     if (!(await confirmAction(`Hapus vendor "${v.name}"?`))) return;
                                      try {
                                        await database.deleteVendor(v.id);
                                        setVendors(prev => prev.filter(item => item.id !== v.id));
@@ -5875,7 +5876,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                          </div>
                          <button
                            onClick={async () => {
-                             if (confirm("Jalankan depresiasi bulanan otomatis untuk semua aset tetap kos? Tindakan ini akan menghitung penyusutan bulanan, mengurangi Nilai Buku aset, dan langsung mencatat Jurnal double-entry.")) {
+                             if (await confirmAction("Jalankan depresiasi bulanan otomatis untuk semua aset tetap kos? Tindakan ini akan menghitung penyusutan bulanan, mengurangi Nilai Buku aset, dan langsung mencatat Jurnal double-entry.")) {
                                try {
                                  // Total monthly depreciation across all assets
                                  const totalDepr = assetsState.reduce((acc, curr) => acc + curr.deprRate, 0);
@@ -6230,7 +6231,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                        <button
                                          type="button"
                                          onClick={async () => {
-                                           if (!window.confirm(`Hapus pengajuan kas kecil #REQ-${req.id} (${req.purpose})?`)) return;
+                                           if (!(await confirmAction(`Hapus pengajuan kas kecil #REQ-${req.id} (${req.purpose})?`))) return;
                                            try {
                                              await database.deletePettyCashRequest(req.id);
                                              setPettyCashRequests(prev => prev.filter(item => item.id !== req.id));
@@ -6448,7 +6449,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                                alert("Bagus! Tidak ada kewajiban pajak terutang saat ini.");
                                return;
                              }
-                             if (confirm(`Catat penyetoran pajak PBJT senilai ${formatRupiah(taxBalance)} ke Kas Daerah melalui Surat Setoran Pajak Daerah (SSPD)?`)) {
+                             if (await confirmAction(`Catat penyetoran pajak PBJT senilai ${formatRupiah(taxBalance)} ke Kas Daerah melalui Surat Setoran Pajak Daerah (SSPD)?`)) {
                                try {
                                  await database.recordFinancialExpense(5400, 1010, taxBalance, "Penyetoran SSPD Pajak PBJT Daerah 10%", "Pajak & Retribusi Daerah");
                                  database.logActivity("System Finance", "PAY_TAX_PBJT", `Penyetoran pajak daerah Rp ${taxBalance}`);
@@ -7172,7 +7173,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                         <button
                           type="button"
                           onClick={async () => {
-                            if (!window.confirm(`Hapus permanen data pemesanan sewa "${b.tenant_name}" (Kamar ${b.room_number})?`)) return;
+                            if (!(await confirmAction(`Hapus permanen data pemesanan sewa "${b.tenant_name}" (Kamar ${b.room_number})?`))) return;
                             try {
                               await database.deleteBooking(b.id);
                               setBookings(prev => prev.filter(item => item.id !== b.id));

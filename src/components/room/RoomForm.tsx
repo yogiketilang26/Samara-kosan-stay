@@ -6,6 +6,7 @@ import { UploadCloud, Trash2, Image, Loader2 } from 'lucide-react';
 import { database } from '../../lib/supabase';
 import * as LucideIcons from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
+import { confirmAction } from '../../context/NotificationContext';
 
 const renderIcon = (iconName: string) => {
   const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.HelpCircle;
@@ -158,10 +159,10 @@ export const RoomForm: React.FC<RoomFormProps> = ({
     }
   };
 
-  const handleRemoveImage = (e: React.MouseEvent) => {
+  const handleRemoveImage = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    if (confirm("Apakah Anda yakin ingin menghapus gambar utama kamar ini?")) {
+    if (await confirmAction("Apakah Anda yakin ingin menghapus gambar utama kamar ini?")) {
       setFormData(prev => ({
         ...prev,
         image_url: ''
@@ -221,8 +222,8 @@ export const RoomForm: React.FC<RoomFormProps> = ({
     }
   };
 
-  const handleRemoveGalleryImage = (index: number) => {
-    if (confirm("Apakah Anda yakin ingin menghapus foto galeri kamar ini?")) {
+  const handleRemoveGalleryImage = async (index: number) => {
+    if (await confirmAction("Apakah Anda yakin ingin menghapus foto galeri kamar ini?")) {
       setFormData(prev => ({
         ...prev,
         images: prev.images.filter((_, idx) => idx !== index)

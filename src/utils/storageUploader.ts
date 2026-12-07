@@ -293,9 +293,17 @@ export async function uploadToSupabaseStorage(
       // R17: Never fall back to Base64 in DB columns for private documents; try server storage proxy
       const base64Data = await blobToBase64(processedBlob);
       if (base64Data) {
+        const savedToken = typeof window !== 'undefined'
+          ? (localStorage.getItem('samara_access_token') || localStorage.getItem('sb-access-token'))
+          : null;
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (savedToken) {
+          headers['Authorization'] = `Bearer ${savedToken}`;
+          headers['x-access-token'] = savedToken;
+        }
         const srvRes = await fetch('/api/storage/upload', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           credentials: 'include',
           body: JSON.stringify({
             bucket: bucketName,
@@ -429,9 +437,15 @@ export async function uploadToSupabaseStorage(
     const base64Data = await blobToBase64(processedBlob);
     if (base64Data) {
       const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const token = sessionData?.session?.access_token;
+      const savedToken = typeof window !== 'undefined'
+        ? (localStorage.getItem('samara_access_token') || localStorage.getItem('sb-access-token'))
+        : null;
+      const token = sessionData?.session?.access_token || savedToken;
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+        headers['x-access-token'] = token;
+      }
 
       const srvRes = await fetch('/api/storage/upload', {
         method: 'POST',
@@ -614,9 +628,15 @@ export async function resolveDocumentSignedUrl(pathOrUrl: string, orderId?: stri
 
   try {
     const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-    const token = sessionData?.session?.access_token;
+    const savedToken = typeof window !== 'undefined'
+      ? (localStorage.getItem('samara_access_token') || localStorage.getItem('sb-access-token'))
+      : null;
+    const token = sessionData?.session?.access_token || savedToken;
     const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+      headers['x-access-token'] = token;
+    }
 
     const params = new URLSearchParams({ path: normalizedPath, expiresIn: '3600' });
     if (orderId) params.set('order_id', orderId);

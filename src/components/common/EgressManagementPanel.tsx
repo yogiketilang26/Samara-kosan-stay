@@ -10,6 +10,7 @@ import {
   AlertTriangle, Filter, Search, Layers, Server, Globe
 } from 'lucide-react';
 import { useEgressDiagnostics, formatBytes, TableEgressStat } from '../../lib/egressGuard';
+import { confirmAction } from '../../context/NotificationContext';
 
 interface EgressManagementPanelProps {
   onRefresh?: () => void;
@@ -87,8 +88,8 @@ export const EgressManagementPanel: React.FC<EgressManagementPanelProps> = ({ on
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (window.confirm('Reset semua statistik telemetri egress dan metrik sesi ini?')) {
+              onClick={async () => {
+                if (await confirmAction('Reset semua statistik telemetri egress dan metrik sesi ini?')) {
                   resetStats();
                 }
               }}

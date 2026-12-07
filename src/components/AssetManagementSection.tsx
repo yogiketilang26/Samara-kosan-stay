@@ -9,6 +9,7 @@ import {
 import { FixedAsset, Property } from '../types';
 import { formatRupiah } from '../utils/formatCurrency';
 import { database } from '../lib/supabase';
+import { confirmAction } from '../context/NotificationContext';
 
 interface AssetManagementSectionProps {
   assets: FixedAsset[];
@@ -333,7 +334,7 @@ export const AssetManagementSection: React.FC<AssetManagementSectionProps> = ({
 
   // Handle Delete
   const handleDelete = async (asset: FixedAsset) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus data aset "${asset.name}"? Tindakan ini tidak dapat dibatalkan.`)) {
+    if (!(await confirmAction(`Apakah Anda yakin ingin menghapus data aset "${asset.name}"? Tindakan ini tidak dapat dibatalkan.`))) {
       return;
     }
 

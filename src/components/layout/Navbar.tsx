@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Home, Shield, RefreshCw, Database, Building2, LogOut, Key, UserCheck, ChevronDown, DoorOpen, Menu, X } from 'lucide-react';
 import { isSupabaseConfigured, database } from '../../lib/supabase';
 import { useAuth } from '../../hooks/useAuth';
+import { confirmAction } from '../../context/NotificationContext';
 
 interface NavbarProps {
   currentView: 'user' | 'admin' | 'owner' | 'staff';
@@ -38,8 +39,8 @@ export default function Navbar({ currentView, setView, onRefresh }: NavbarProps)
   const isOwner = Boolean(user && rawRole === 'owner');
   const isStaff = Boolean(user && rawRole === 'staff');
 
-  const handleResetSandbox = () => {
-    if (window.confirm("Ingin me-reset ulang data sandbox ke stelan default bawaan? Semua data transaksi percobaan saat ini akan dibersihkan.")) {
+  const handleResetSandbox = async () => {
+    if (await confirmAction("Ingin me-reset ulang data sandbox ke stelan default bawaan? Semua data transaksi percobaan saat ini akan dibersihkan.")) {
       database.resetPlayground();
       onRefresh();
       setMobileMenuOpen(false);

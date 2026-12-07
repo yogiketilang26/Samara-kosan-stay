@@ -20,7 +20,7 @@ import {
   User, CheckCircle, Heart, Tv, Utensils, Car, Info, X, Bed, RotateCw, 
   Play, Volume2, ArrowRight, Star, AlertCircle, ChevronRight, MapPinned,
   Shirt, Sparkle, Compass, Grid, MapIcon, CompassIcon, InfoIcon, LogIn, Droplet, Check,
-  MessageSquare, Mail, UploadCloud, ExternalLink, Globe, Languages
+  MessageSquare, Mail, ExternalLink, Globe, Languages
 } from 'lucide-react';
 import PremiumSearchFilter from '../components/premium/PremiumSearchFilter';
 import PremiumRoomGrid from '../components/premium/PremiumRoomGrid';

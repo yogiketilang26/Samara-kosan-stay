@@ -175,9 +175,43 @@ export const safeSupabaseFetch: typeof fetch = async (input, init) => {
   } catch (e) {}
 
   try {
-    const res = await fetch(input, init);
+    let res: Response | null = null;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      res = await fetch(input, init);
+      const isTransientGateway =
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504 ||
+        (res.status >= 520 && res.status <= 530);
+      if (!isTransientGateway || attempt === maxAttempts) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 800 * attempt));
+    }
+
+    if (!res) {
+      throw new Error('Failed to fetch');
+    }
+
     if (res.status === 402 || res.status === 429) {
       markQuotaExceeded(`HTTP ${res.status}: Egress quota exceeded or spend cap active`);
+    }
+
+    // If Cloudflare returned an HTML 5xx page (e.g. Error 526 hibernation pool), convert it into clean JSON
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (res.status >= 500 && contentType.includes('text/html')) {
+      return new Response(
+        JSON.stringify({
+          message: `Supabase cloud instance sedang bangun dari mode hibernasi Cloudflare (HTTP ${res.status}).`,
+          code: `SUPABASE_CF_${res.status}`,
+          details: 'Cloudflare hibernation pool transient wake-up'
+        }),
+        {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' }
+        }
+      );
     }
 
     // Telemetry: measure clone response body bytes for egressGuard

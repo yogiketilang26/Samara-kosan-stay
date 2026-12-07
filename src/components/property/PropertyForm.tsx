@@ -11,6 +11,7 @@ import 'leaflet/dist/leaflet.css';
 import { createGoogleMapsRoadmapLayer, createOsmStandardTileLayer, GOOGLE_ATTRIBUTION, OSM_ATTRIBUTION } from '../../utils/mapTiles';
 import { parseGoogleMapsCoordinates, normalizeCoordinatePair } from '../../utils/mapCoordinates';
 import { useAuth } from '../../hooks/useAuth';
+import { confirmAction } from '../../context/NotificationContext';
 
 const renderIcon = (iconName: string) => {
   const IconComponent = (LucideIcons as any)[iconName] || LucideIcons.HelpCircle;
@@ -330,10 +331,10 @@ export const PropertyForm: React.FC<PropertyFormProps> = ({
     }
   };
 
-  const handleRemoveImage = (e: React.MouseEvent) => {
+  const handleRemoveImage = async (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
-    if (confirm("Apakah Anda yakin ingin menghapus gambar utama properti ini?")) {
+    if (await confirmAction("Apakah Anda yakin ingin menghapus gambar utama properti ini?")) {
       setFormData(prev => ({
         ...prev,
         image_url: ''
@@ -393,8 +394,8 @@ export const PropertyForm: React.FC<PropertyFormProps> = ({
     }
   };
 
-  const handleRemoveGalleryImage = (index: number) => {
-    if (confirm("Apakah Anda yakin ingin menghapus foto galeri ini?")) {
+  const handleRemoveGalleryImage = async (index: number) => {
+    if (await confirmAction("Apakah Anda yakin ingin menghapus foto galeri ini?")) {
       setFormData(prev => ({
         ...prev,
         images: prev.images.filter((_, idx) => idx !== index)

@@ -18,16 +18,84 @@ export interface Toast {
   duration?: number; // duration in ms, defaults to 5000
 }
 
+export interface ConfirmActionOptions {
+  title?: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: 'danger' | 'warning' | 'primary';
+}
+
+type ConfirmResolver = (options: ConfirmActionOptions) => Promise<boolean>;
+let globalConfirmResolver: ConfirmResolver | null = null;
+
+export function confirmAction(messageOrOptions: string | ConfirmActionOptions): Promise<boolean> {
+  const opts: ConfirmActionOptions =
+    typeof messageOrOptions === 'string'
+      ? { message: messageOrOptions }
+      : messageOrOptions;
+
+  const lower = (opts.message || '').toLowerCase();
+  const isDestructive = /hapus|write-off|unmatch|batalkan/.test(lower);
+  const isWarning = /reset|kembalikan/.test(lower);
+
+  const normalized: ConfirmActionOptions = {
+    title:
+      opts.title ||
+      (isDestructive
+        ? 'Konfirmasi Penghapusan Data'
+        : isWarning
+        ? 'Konfirmasi Reset Sistem'
+        : 'Konfirmasi Perubahan Data'),
+    message: opts.message,
+    confirmLabel:
+      opts.confirmLabel ||
+      (isDestructive ? 'Ya, Hapus' : isWarning ? 'Ya, Reset' : 'Ya, Lanjutkan'),
+    cancelLabel: opts.cancelLabel || 'Batal',
+    variant: opts.variant || (isDestructive ? 'danger' : isWarning ? 'warning' : 'primary')
+  };
+
+  if (globalConfirmResolver) {
+    return globalConfirmResolver(normalized);
+  }
+  return Promise.resolve(true);
+}
+
 interface NotificationContextType {
   toasts: Toast[];
   addToast: (toast: Omit<Toast, 'id' | 'timestamp'>) => void;
   removeToast: (id: string) => void;
+  confirmAction: (messageOrOptions: string | ConfirmActionOptions) => Promise<boolean>;
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
 export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [activeConfirm, setActiveConfirm] = useState<{
+    options: ConfirmActionOptions;
+    resolve: (confirmed: boolean) => void;
+  } | null>(null);
+
+  useEffect(() => {
+    globalConfirmResolver = (options: ConfirmActionOptions) => {
+      return new Promise<boolean>((resolve) => {
+        setActiveConfirm({ options, resolve });
+      });
+    };
+    return () => {
+      globalConfirmResolver = null;
+    };
+  }, []);
+
+  const handleConfirmChoice = useCallback((confirmed: boolean) => {
+    setActiveConfirm((prev) => {
+      if (prev) {
+        prev.resolve(confirmed);
+      }
+      return null;
+    });
+  }, []);
 
   // Function to remove a toast
   const removeToast = useCallback((id: string) => {
@@ -234,9 +302,77 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [addToast]);
 
   return (
-    <NotificationContext.Provider value={{ toasts, addToast, removeToast }}>
+    <NotificationContext.Provider value={{ toasts, addToast, removeToast, confirmAction }}>
       {children}
       <ToastContainer toasts={toasts} removeToast={removeToast} />
+      <AnimatePresence>
+        {activeConfirm && (
+          <div
+            className="fixed inset-0 z-[100000] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => handleConfirmChoice(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-left font-sans"
+            >
+              <div className="flex items-start gap-3.5">
+                <div
+                  className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
+                    activeConfirm.options.variant === 'danger'
+                      ? 'bg-rose-50 text-rose-600 border-rose-200'
+                      : activeConfirm.options.variant === 'warning'
+                      ? 'bg-amber-50 text-amber-600 border-amber-200'
+                      : 'bg-emerald-50 text-[#2E6F40] border-emerald-200'
+                  }`}
+                >
+                  {activeConfirm.options.variant === 'danger' ? (
+                    <ShieldAlert className="w-5 h-5" />
+                  ) : activeConfirm.options.variant === 'warning' ? (
+                    <AlertCircle className="w-5 h-5" />
+                  ) : (
+                    <CheckCircle className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="space-y-1 flex-1 min-w-0">
+                  <h3 className="text-base font-extrabold text-[#3A444D] font-display tracking-tight">
+                    {activeConfirm.options.title}
+                  </h3>
+                  <p className="text-xs text-[#64748B] leading-relaxed whitespace-pre-line font-medium">
+                    {activeConfirm.options.message}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => handleConfirmChoice(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#64748B] bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+                >
+                  {activeConfirm.options.cancelLabel || 'Batal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmChoice(true)}
+                  className={`px-5 py-2.5 rounded-xl text-xs font-extrabold text-white shadow-md transition-all cursor-pointer ${
+                    activeConfirm.options.variant === 'danger'
+                      ? 'bg-rose-600 hover:bg-rose-700'
+                      : activeConfirm.options.variant === 'warning'
+                      ? 'bg-amber-500 hover:bg-amber-600 text-slate-950'
+                      : 'bg-[#2E6F40] hover:bg-emerald-700'
+                  }`}
+                >
+                  {activeConfirm.options.confirmLabel || 'Ya, Lanjutkan'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </NotificationContext.Provider>
   );
 };

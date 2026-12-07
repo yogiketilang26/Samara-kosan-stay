@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Property, NearbyAmenity, AmenityCategory } from '../../types';
 import { database } from '../../lib/supabase';
+import { confirmAction } from '../../context/NotificationContext';
 import { 
   AMENITY_CATEGORIES, 
   AmenityCategoryConfig, 
@@ -540,7 +541,7 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
   // Delete / Clear coordinates from property (CRUD Delete)
   const handleClearCoordinates = async () => {
     if (!activeProperty) return;
-    if (!confirm(`Hapus titik koordinat untuk properti "${activeProperty.name}"? Pin lokasi akan dikosongkan.`)) return;
+    if (!(await confirmAction(`Hapus titik koordinat untuk properti "${activeProperty.name}"? Pin lokasi akan dikosongkan.`))) return;
 
     isUserEditingRef.current = true;
     setPropLat(0);

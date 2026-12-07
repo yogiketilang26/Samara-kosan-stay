@@ -4,7 +4,7 @@ import * as LucideIcons from 'lucide-react';
 import {
   Sparkles, BookOpen, Clock, Shield, MapPin, ChevronLeft,
   CheckCircle, Info, Bed, RotateCw, Play, ArrowRight, Star,
-  ChevronRight, MapPinned, Compass, Grid, UploadCloud, ExternalLink,
+  ChevronRight, MapPinned, Compass, Grid, ExternalLink,
   Building2
 } from 'lucide-react';
 import { Property, Room, StandardFacility, NearbyAmenity } from '../types';

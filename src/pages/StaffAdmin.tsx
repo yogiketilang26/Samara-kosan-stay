@@ -15,6 +15,7 @@ import { useAuth } from '../hooks/useAuth';
 import { formatRupiah } from '../utils/formatCurrency';
 import { AssetManagementSection } from '../components/AssetManagementSection';
 import { LIST_COLUMNS_TENANTS, LIST_COLUMNS_CONTRACT_EXTENSIONS } from '../lib/queryBudget';
+import { confirmAction } from '../context/NotificationContext';
 
 export default function StaffAdmin() {
   const { user } = useAuth();
@@ -368,7 +369,7 @@ export default function StaffAdmin() {
   };
 
   const handleDeleteMaintenanceTicket = async (ticket: Maintenance) => {
-    if (!window.confirm(`Hapus tiket perbaikan "${ticket.title}" (Kamar ${ticket.room})?`)) return;
+    if (!(await confirmAction(`Hapus tiket perbaikan "${ticket.title}" (Kamar ${ticket.room})?`))) return;
     try {
       await database.deleteMaintenance(ticket.id);
       await database.logActivity(
@@ -421,7 +422,7 @@ export default function StaffAdmin() {
   };
 
   const handleDeleteSurvey = async (survey: Survey) => {
-    if (!window.confirm(`Hapus jadwal survey atas nama "${survey.tenant_name}"?`)) return;
+    if (!(await confirmAction(`Hapus jadwal survey atas nama "${survey.tenant_name}"?`))) return;
     try {
       await database.deleteSurvey(survey.id);
       await database.logActivity(
@@ -475,7 +476,7 @@ export default function StaffAdmin() {
   };
 
   const handleDeleteTenant = async (tenant: Tenant) => {
-    if (!window.confirm(`Hapus data penghuni "${tenant.full_name}" (Kamar ${tenant.room_number})?`)) return;
+    if (!(await confirmAction(`Hapus data penghuni "${tenant.full_name}" (Kamar ${tenant.room_number})?`))) return;
     try {
       await database.deleteTenant(tenant.id);
       await database.logActivity(
@@ -721,7 +722,7 @@ export default function StaffAdmin() {
   };
 
   const handleDeletePettyCash = async (req: PettyCashRequest) => {
-    if (!window.confirm(`Hapus pengajuan kas kecil "${req.purpose}"?`)) return;
+    if (!(await confirmAction(`Hapus pengajuan kas kecil "${req.purpose}"?`))) return;
     try {
       await database.deletePettyCashRequest(req.id);
       showToast('Pengajuan kas kecil berhasil dihapus.');
@@ -2110,7 +2111,7 @@ export default function StaffAdmin() {
                             </span>
                             <button
                               onClick={async () => {
-                                if (!window.confirm('Hapus catatan log ini?')) return;
+                                if (!(await confirmAction('Hapus catatan log ini?'))) return;
                                 try {
                                   await database.deleteActivityLog(log.id);
                                   await refetchActivityLogs();
@@ -2154,8 +2155,8 @@ export default function StaffAdmin() {
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] text-slate-500 font-mono">{log.time}</span>
                         <button
-                          onClick={() => {
-                            if (!window.confirm('Hapus catatan shift lokal ini?')) return;
+                          onClick={async () => {
+                            if (!(await confirmAction('Hapus catatan shift lokal ini?'))) return;
                             setShiftLogs(prev => {
                               const updated = prev.filter(item => item.id !== log.id);
                               try { localStorage.setItem('samara_staff_shift_logs', JSON.stringify(updated)); } catch {}

@@ -16,6 +16,7 @@ import {
   resolveDocumentSignedUrl
 } from '../../utils/storageUploader';
 import { formatRupiah } from '../../utils/formatCurrency';
+import { confirmAction } from '../../context/NotificationContext';
 
 const ResolvedSignatureImg: React.FC<{
   src?: string;
@@ -344,8 +345,8 @@ export const OwnerSignatureManager: React.FC<OwnerSignatureManagerProps> = ({
   };
 
   // Reset to Official Default Stamp
-  const handleResetToDefault = () => {
-    if (window.confirm('Kembalikan ke Tanda Tangan & Stempel Resmi Default Samara Stay?')) {
+  const handleResetToDefault = async () => {
+    if (await confirmAction('Kembalikan ke Tanda Tangan & Stempel Resmi Default Samara Stay?')) {
       setOwnerSigUrl(DEFAULT_OWNER_SIGNATURE);
       clearCanvas();
       setSaveSuccessMessage('Tanda tangan dikembalikan ke template resmi standar.');
