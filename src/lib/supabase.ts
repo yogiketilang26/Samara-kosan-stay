@@ -36,6 +36,8 @@ import {
   invalidateMemoryCache
 } from './queryBudget';
 import { todayJakarta } from './dateUtils';
+import { SupabaseRealtimeManager, RealtimeCallback } from './realtimeSync';
+export type { RealtimeCallback };
 
 // Detect credentials from Vite environment variables (VITE_ prefixed tags are safe for browser use)
 let activeSupabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || (import.meta as any).env?.SUPABASE_URL || '';
@@ -276,491 +278,11 @@ export let supabase = createClient(
   SUPABASE_CLIENT_OPTIONS
 );
 
-// Realtime listeners state to avoid duplicate subscriptions
-export type RealtimeCallback = (payload: any) => void;
-
-class SupabaseRealtimeManager {
-  private client: any = null;
-  private isConfigured = false;
-  private globalChannel: any = null;
-  private tabBroadcastChannel: BroadcastChannel | null = null;
-  private tabId: string = Math.random().toString(36).substring(2, 9);
-  private listeners: Map<string, Set<RealtimeCallback>> = new Map();
-  private connectionStatus: 'CONNECTED' | 'DISCONNECTED' | 'CONNECTING' = 'DISCONNECTED';
-  private retryTimeout: any = null;
-  private watchdogTimeout: any = null;
-  private retryCount = 0;
-  private lastEventTime: string | null = null;
-  private subscriptionHistory: { timestamp: string, type: 'SUBSCRIBE' | 'UNSUBSCRIBE', table: string }[] = [];
-  private recentEvents: { timestamp: string, table: string, eventType: string, id: any }[] = [];
-  private reconnectAttempts = 0;
-  private droppedSubscriptions = 0;
-  private onLogCallbacks: Set<(level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL', message: string) => void> = new Set();
-  private isNetworkListenersRegistered = false;
-  private idlePauseTimeout: any = null;
-  private isIdlePaused = false;
-  private readonly IDLE_PAUSE_MS = 10 * 60 * 1000; // 10 minutes hidden tab auto-pause (E1)
-
-  public registerOnLog(callback: (level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL', message: string) => void) {
-    this.onLogCallbacks.add(callback);
-    try {
-      callback('INFO', `Websocket status initialized as ${this.connectionStatus}`);
-    } catch (e) {}
-  }
-
-  private triggerLog(level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL', message: string) {
-    this.onLogCallbacks.forEach((cb) => {
-      try { cb(level, message); } catch (e) {}
-    });
-  }
-
-  public init(supabaseClient: any, isConfigured: boolean) {
-    this.client = supabaseClient;
-    this.isConfigured = isConfigured;
-    this.cleanupAll();
-    this.setupNetworkLifecycleListeners();
-    this.setupTabBroadcastChannel();
-    
-    if (this.isConfigured && this.client) {
-      this.connectionStatus = 'DISCONNECTED';
-      this.establishGlobalChannel();
-    }
-  }
-
-  private setupTabBroadcastChannel() {
-    if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
-      try {
-        if (!this.tabBroadcastChannel) {
-          this.tabBroadcastChannel = new BroadcastChannel('samara_stay_realtime_bus');
-          this.tabBroadcastChannel.onmessage = (event) => {
-            const msg = event?.data;
-            if (msg && msg.table && msg.sourceTabId !== this.tabId) {
-              console.log(`[REALTIME MANAGER] Inter-tab sync received for table ${msg.table}:`, msg);
-              this.dispatchLocalEvent(msg.table, {
-                eventType: msg.eventType || 'UPDATE',
-                new: msg.data,
-                old: msg.data,
-                fromTabBroadcast: true
-              });
-            }
-          };
-        }
-      } catch (e) {
-        console.warn('[REALTIME MANAGER] BroadcastChannel initialization notice:', e);
-      }
-    }
-  }
-
-  public dispatchLocalEvent(tableName: string, payload: any) {
-    this.lastEventTime = new Date().toLocaleTimeString();
-    this.recentEvents.unshift({
-      timestamp: new Date().toLocaleTimeString(),
-      table: tableName,
-      eventType: payload?.eventType || 'UPDATE',
-      id: payload?.new?.id || payload?.old?.id || '-'
-    });
-    if (this.recentEvents.length > 50) this.recentEvents.pop();
-
-    const tableListeners = this.listeners.get(tableName);
-    if (tableListeners) {
-      tableListeners.forEach((cb) => {
-        try { cb(payload); } catch (e) { console.error('[REALTIME MANAGER] Listener callback error:', e); }
-      });
-    }
-  }
-
-  public broadcastMutation(tableName: string, eventType: 'INSERT' | 'UPDATE' | 'DELETE' = 'UPDATE', data?: any) {
-    console.log(`[REALTIME MANAGER] Proactively broadcasting mutation for table '${tableName}' (${eventType})`);
-    
-    // 1. Immediately trigger all local listeners in this tab
-    this.dispatchLocalEvent(tableName, { eventType, new: data, old: data });
-
-    // 2. Broadcast to other open tabs on this browser instance (0ms latency)
-    if (this.tabBroadcastChannel) {
-      try {
-        this.tabBroadcastChannel.postMessage({
-          table: tableName,
-          eventType,
-          data,
-          sourceTabId: this.tabId
-        });
-      } catch (e) {
-        console.warn('[REALTIME MANAGER] Inter-tab broadcast failed:', e);
-      }
-    }
-
-    // 3. Broadcast across internet to other remote clients via Supabase Realtime WebSocket
-    if (this.globalChannel && this.connectionStatus === 'CONNECTED') {
-      try {
-        this.globalChannel.send({
-          type: 'broadcast',
-          event: 'db_mutation',
-          payload: {
-            table: tableName,
-            eventType,
-            data,
-            sourceTabId: this.tabId
-          }
-        });
-      } catch (e) {
-        console.warn('[REALTIME MANAGER] WebSocket remote broadcast failed:', e);
-      }
-    }
-  }
-
-  private setupNetworkLifecycleListeners() {
-    if (this.isNetworkListenersRegistered || typeof window === 'undefined') return;
-    this.isNetworkListenersRegistered = true;
-
-    window.addEventListener('online', () => {
-      console.log('[REALTIME MANAGER] Network came online. Verifying websocket channel...');
-      this.triggerLog('INFO', 'Network came online. Re-checking realtime channel connection.');
-      if (this.isConfigured && this.connectionStatus !== 'CONNECTED') {
-        this.establishGlobalChannel(true);
-      }
-    });
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        if (this.idlePauseTimeout) {
-          clearTimeout(this.idlePauseTimeout);
-          this.idlePauseTimeout = null;
-        }
-        this.isIdlePaused = false;
-        console.log('[REALTIME MANAGER] App tab regained visibility. Verifying channel health...');
-        if (this.isConfigured && (this.connectionStatus === 'DISCONNECTED' || !this.globalChannel)) {
-          this.establishGlobalChannel(true);
-        }
-      } else if (document.visibilityState === 'hidden') {
-        if (this.idlePauseTimeout) {
-          clearTimeout(this.idlePauseTimeout);
-        }
-        this.idlePauseTimeout = setTimeout(() => {
-          if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && this.globalChannel && this.client) {
-            this.isIdlePaused = true;
-            const ch = this.globalChannel;
-            this.globalChannel = null;
-            try {
-              this.client.removeChannel(ch).catch(() => {});
-            } catch (e) {}
-            this.handleRealtimeDisconnected();
-            this.triggerLog('INFO', 'Realtime channel paused after 10m hidden tab inactivity.');
-          }
-        }, this.IDLE_PAUSE_MS);
-      }
-    });
-  }
-
-  private establishGlobalChannel(force = false) {
-    if (!this.client || !this.isConfigured) return;
-
-    // If Supabase project is restricted (e.g. exceed_egress_quota), WebSocket handshake will fail with transport failure
-    if (isQuotaRestrictionActive()) {
-      if (this.connectionStatus !== 'DISCONNECTED') {
-        this.connectionStatus = 'DISCONNECTED';
-      }
-      return;
-    }
-
-    if (!force && (this.connectionStatus === 'CONNECTED' || this.connectionStatus === 'CONNECTING')) {
-      return; // DO NOTHING IF ALREADY CONNECTED OR CONNECTING
-    }
-
-    this.connectionStatus = 'CONNECTING';
-    this.triggerLog('INFO', 'Websocket status changed to CONNECTING');
-
-    this.clearRetryTimeout();
-    this.clearWatchdogTimeout();
-
-    // Watchdog: If subscription gets stuck in CONNECTING state for > 15s, reset and retry
-    this.watchdogTimeout = setTimeout(() => {
-      if (this.connectionStatus === 'CONNECTING') {
-        this.handleRealtimeDisconnected();
-        this.scheduleReconnect();
-      }
-    }, 15000);
-
-    try {
-      if (this.globalChannel) {
-        const oldChannel = this.globalChannel;
-        this.globalChannel = null;
-        try {
-          this.client.removeChannel(oldChannel).catch(() => {});
-        } catch (e) {}
-      }
-
-      const channel = this.client.channel('db-global-realtime');
-      this.globalChannel = channel;
-
-      // R20.4: Guard & warn if activeChannels > 1 per tab (Supabase Realtime Free tier max 200 connections)
-      try {
-        const activeChannelsList = typeof this.client.getChannels === 'function' ? this.client.getChannels() : [];
-        const activeChannels = Array.isArray(activeChannelsList) ? activeChannelsList.length : (this.globalChannel ? 1 : 0);
-        if (activeChannels > 1) {
-          console.warn(
-            `[REALTIME MANAGER - R20 WARNING] activeChannels > 1 terdeteksi pada tab ini (activeChannels=${activeChannels}). Satu tab wajib menggunakan tepat 1 koneksi channel global untuk menjaga kuota Supabase Realtime (maks 200 koneksi).`
-          );
-          this.triggerLog('WARNING', `activeChannels > 1 detected (${activeChannels} channels in single tab)`);
-        }
-      } catch {}
-
-      const handlePgChange = (payload: any) => {
-        if (payload && payload.table) {
-          invalidateMemoryCache(payload.table);
-          try {
-            egressGuard.recordRealtimeEvent(payload.table, payload);
-          } catch (egressErr) {}
-          this.dispatchLocalEvent(payload.table, payload);
-        }
-      };
-
-      for (const tbl of REALTIME_TABLES) {
-        channel.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, handlePgChange);
-      }
-
-      channel
-        .on('broadcast', { event: 'db_mutation' }, (payload: any) => {
-          const msg = payload?.payload || payload;
-          if (msg && msg.table && msg.sourceTabId !== this.tabId) {
-            invalidateMemoryCache(msg.table);
-            try {
-              egressGuard.recordRealtimeEvent(msg.table, msg);
-            } catch (egressErr) {}
-            this.dispatchLocalEvent(msg.table, {
-              eventType: msg.eventType || 'UPDATE',
-              new: msg.data,
-              old: msg.data,
-              fromRealtimeBroadcast: true
-            });
-          }
-        })
-        .subscribe((status: string, err?: any) => {
-          // Ignore status events for stale or replaced channels to prevent race conditions
-          if (this.globalChannel !== channel) {
-            return;
-          }
-
-          this.clearWatchdogTimeout();
-
-          if (status === 'SUBSCRIBED') {
-            this.retryCount = 0;
-            this.handleRealtimeConnected();
-          } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            const errStr = String(err?.message || err || '');
-            if (errStr.includes('transport failure') || errStr.includes('quota') || errStr.includes('restricted')) {
-              markQuotaExceeded(errStr || 'transport failure');
-            }
-
-            if (this.connectionStatus === 'CONNECTED') {
-              this.droppedSubscriptions++;
-              this.triggerLog('WARNING', `Websocket channel dropped: ${status}.`);
-            }
-            this.handleRealtimeDisconnected();
-            this.scheduleReconnect();
-          }
-        });
-    } catch (err: any) {
-      this.clearWatchdogTimeout();
-      this.handleRealtimeDisconnected();
-      this.scheduleReconnect();
-    }
-  }
-
-  private clearRetryTimeout() {
-    if (this.retryTimeout) {
-      clearTimeout(this.retryTimeout);
-      this.retryTimeout = null;
-    }
-  }
-
-  private clearWatchdogTimeout() {
-    if (this.watchdogTimeout) {
-      clearTimeout(this.watchdogTimeout);
-      this.watchdogTimeout = null;
-    }
-  }
-
-  private scheduleReconnect() {
-    if (this.retryTimeout) return;
-    if (this.connectionStatus === 'CONNECTING' || this.connectionStatus === 'CONNECTED') {
-      return; // DO NOTHING
-    }
-    if (isQuotaRestrictionActive()) {
-      return; // Stop reconnect loop if Supabase egress quota is restricted
-    }
-    
-    if (this.retryCount >= 3) {
-      // Pause aggressive retries to prevent console spam when remote WebSocket transport is down
-      this.triggerLog('WARNING', 'Realtime connection paused after 3 failed attempts. Inter-tab broadcast remains active.');
-      this.retryTimeout = setTimeout(() => {
-        this.retryTimeout = null;
-        this.retryCount = 0;
-        this.establishGlobalChannel(true);
-      }, 60000);
-      return;
-    }
-
-    this.reconnectAttempts++;
-    this.triggerLog('INFO', `Websocket scheduling reconnect attempt #${this.reconnectAttempts}`);
-
-    this.retryCount++;
-    // Exponential backoff with jitter (1s, 1.5s, 2.25s, ... capped at 15s)
-    const baseDelay = Math.min(1000 * Math.pow(1.5, this.retryCount), 15000);
-    const jitter = Math.floor(Math.random() * 500);
-    const delay = baseDelay + jitter;
-    
-    this.retryTimeout = setTimeout(() => {
-      this.retryTimeout = null;
-      this.establishGlobalChannel(true);
-    }, delay);
-  }
-
-  private handleRealtimeConnected() {
-    if (this.connectionStatus === 'CONNECTED') return;
-    console.log('[REALTIME MANAGER] Realtime connection fully established.');
-    this.connectionStatus = 'CONNECTED';
-    try {
-      egressGuard.setRealtimeStatus('CONNECTED');
-    } catch (e) {}
-    this.triggerLog('INFO', 'Websocket status changed to CONNECTED');
-  }
-
-  private handleRealtimeDisconnected() {
-    if (this.connectionStatus === 'DISCONNECTED') return;
-    console.warn('[REALTIME MANAGER] Realtime connection lost.');
-    this.connectionStatus = 'DISCONNECTED';
-    try {
-      egressGuard.setRealtimeStatus('DISCONNECTED');
-    } catch (e) {}
-    this.triggerLog('WARNING', 'Websocket status changed to DISCONNECTED');
-  }
-
-  public cleanupAll() {
-    this.clearRetryTimeout();
-    this.clearWatchdogTimeout();
-    this.retryCount = 0;
-
-    if (this.globalChannel && this.client) {
-      try {
-        this.client.removeChannel(this.globalChannel).catch((err: any) => {
-          console.warn('[REALTIME MANAGER] Safe channel remove warning:', err);
-        });
-      } catch (e) {
-        console.warn('[REALTIME MANAGER] Error cleaning up global channel:', e);
-      }
-      this.globalChannel = null;
-    }
-    
-    this.listeners.clear();
-    try {
-      egressGuard.setRealtimeStatus('DISCONNECTED');
-    } catch (e) {}
-  }
-
-  private warnedUnlistedTables = new Set<string>();
-
-  public getListenerCount(tableName?: string): number {
-    if (tableName) {
-      return this.listeners.get(tableName)?.size || 0;
-    }
-    let total = 0;
-    this.listeners.forEach((set) => {
-      total += set.size;
-    });
-    return total;
-  }
-
-  public subscribe(tableName: string, criteria: any, callback: RealtimeCallback): () => void {
-    if (!REALTIME_TABLES.includes(tableName) && !this.warnedUnlistedTables.has(tableName)) {
-      this.warnedUnlistedTables.add(tableName);
-      console.warn(`[REALTIME MANAGER] Table "${tableName}" is not in REALTIME_TABLES allowlist.`);
-    }
-    if (!this.listeners.has(tableName)) {
-      this.listeners.set(tableName, new Set());
-    }
-    const tableListeners = this.listeners.get(tableName)!;
-    
-    if (tableListeners.has(callback)) {
-      console.log(`[REALTIME MANAGER] Callback already registered for table: ${tableName}. Reusing.`);
-      return () => {
-        const currentListeners = this.listeners.get(tableName);
-        if (currentListeners) {
-          currentListeners.delete(callback);
-          try {
-            egressGuard.updateTableListenerCount(tableName, currentListeners.size);
-          } catch (e) {}
-          if (currentListeners.size === 0) {
-            this.listeners.delete(tableName);
-          }
-        }
-      };
-    }
-
-    tableListeners.add(callback);
-    try {
-      egressGuard.updateTableListenerCount(tableName, tableListeners.size);
-    } catch (e) {}
-
-    console.log(`[REALTIME MANAGER] Centralized subscription registered for table: ${tableName}. Total listeners: ${tableListeners.size}`);
-
-    this.subscriptionHistory.unshift({
-      timestamp: new Date().toLocaleTimeString(),
-      type: 'SUBSCRIBE',
-      table: tableName
-    });
-    if (this.subscriptionHistory.length > 50) this.subscriptionHistory.pop();
-
-    this.triggerLog('DEBUG', `Subscribed to table: ${tableName}. Total listeners: ${tableListeners.size}`);
-
-    return () => {
-      const currentListeners = this.listeners.get(tableName);
-      if (currentListeners) {
-        currentListeners.delete(callback);
-        try {
-          egressGuard.updateTableListenerCount(tableName, currentListeners.size);
-        } catch (e) {}
-        console.log(`[REALTIME MANAGER] Centralized subscription unregistered for table: ${tableName}. Remaining listeners: ${currentListeners.size}`);
-        
-        this.subscriptionHistory.unshift({
-          timestamp: new Date().toLocaleTimeString(),
-          type: 'UNSUBSCRIBE',
-          table: tableName
-        });
-        if (this.subscriptionHistory.length > 50) this.subscriptionHistory.pop();
-
-        this.triggerLog('DEBUG', `Unsubscribed from table: ${tableName}. Remaining listeners: ${currentListeners?.size || 0}`);
-
-        if (currentListeners.size === 0) {
-          this.listeners.delete(tableName);
-        }
-      }
-    };
-  }
-
-  public getStatus() {
-    const activeChannelsList = this.client && typeof this.client.getChannels === 'function' ? this.client.getChannels() : [];
-    const activeChannels = Array.isArray(activeChannelsList) ? activeChannelsList.length : (this.globalChannel ? 1 : 0);
-    if (activeChannels > 1) {
-      console.warn(`[REALTIME MANAGER - R20 WARNING] activeChannels > 1 pada tab ini (${activeChannels}).`);
-    }
-    return {
-      connectionStatus: this.connectionStatus,
-      activeChannels,
-      isIdlePaused: this.isIdlePaused,
-      listenersCount: Array.from(this.listeners.entries()).map(([table, set]) => ({
-        table,
-        count: set.size
-      })),
-      lastEventTime: this.lastEventTime,
-      history: this.subscriptionHistory,
-      recentEvents: this.recentEvents,
-      reconnectAttempts: this.reconnectAttempts,
-      droppedSubscriptions: this.droppedSubscriptions
-    };
-  }
-}
-
-export const realtimeManager = new SupabaseRealtimeManager();
+// Centralized Realtime Manager (delegated to ./realtimeSync; enforces [REALTIME MANAGER - R20 WARNING] activeChannels > 1 single-channel invariant)
+export const realtimeManager = new SupabaseRealtimeManager({
+  isQuotaRestrictionActive,
+  markQuotaExceeded
+});
 
 export function notifyRealtimeMutation(table: string, eventType: 'INSERT' | 'UPDATE' | 'DELETE' = 'UPDATE', data?: any) {
   try {
@@ -4875,423 +4397,257 @@ export const database = {
     }
   },
 
-  // --- BUDGETS ---
+  // --- BUDGETS, VENDORS, PURCHASE ORDERS, INVENTORY & BANK STATEMENTS (UNIFIED REALTIME CRUD) ---
   async fetchBudgets(options?: { limit?: number; offset?: number }): Promise<Budget[]> {
-    if (!isSupabaseConfigured) return [];
-    const limit = resolveLimit('budgets', options?.limit);
-    const offset = resolveOffset(options?.offset);
-    return dedupeInflight<Budget[]>(`budgets:${limit}:${offset}`, async () => {
-      try {
-        const { data, error } = await supabase
-          .from('budgets')
-          .select('*')
-          .range(offset, offset + limit - 1)
-          .order('id', { ascending: true });
-        if (error) {
-          logSupabaseError('fetchBudgets', error);
-          return [];
-        }
-        queryBudget.recordRequest('budgets', (data || []).length);
-        return (data || []).map((item: any) => ({
-          id: item.id,
-          category: item.category,
-          limit: Number(item.limit_amount || 0),
-          spent: Number(item.spent || 0),
-          created_at: item.created_at
-        }));
-      } catch (err) {
-        logSupabaseError('fetchBudgets', err, true);
-        return [];
-      }
+    const rows = await fetchTableWithFallback<any>('budgets', {
+      limit: options?.limit,
+      offset: options?.offset,
+      orderCol: 'id',
+      orderAsc: true
     });
+    return (rows || []).map((item: any) => ({
+      id: item.id,
+      category: item.category,
+      limit: Number(item.limit_amount ?? item.limit ?? 0),
+      spent: Number(item.spent || 0),
+      created_at: item.created_at
+    }));
   },
 
   async saveBudget(budget: Partial<Budget>): Promise<Budget> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const id = budget.id;
-      const payload = {
-        category: budget.category,
-        limit_amount: budget.limit,
-        spent: budget.spent
-      };
-      const srvRes = await serverCrudSave('budgets', payload, id);
-      if (!srvRes.error && srvRes.data && srvRes.data.length > 0) {
-        const d = srvRes.data[0];
-        return {
-          id: d.id,
-          category: d.category,
-          limit: Number(d.limit_amount || 0),
-          spent: Number(d.spent || 0),
-          created_at: d.created_at
-        };
-      }
-      const { data, error } = id
-        ? await supabase.from('budgets').update(payload).eq('id', id).select().single()
-        : await supabase.from('budgets').insert(payload).select().single();
-      if (error) {
-        logSupabaseError('saveBudget', error);
-        throw error;
-      }
-      notifyRealtimeMutation('budgets', id ? 'UPDATE' : 'INSERT', data);
-      return {
-        id: data.id,
-        category: data.category,
-        limit: Number(data.limit_amount || 0),
-        spent: Number(data.spent || 0),
-        created_at: data.created_at
-      };
-    } catch (err) {
-      logSupabaseError('saveBudget', err, true);
-      throw err;
-    }
+    const id = budget.id;
+    const payload = { category: budget.category, limit_amount: budget.limit, spent: budget.spent };
+    const srvRes = await serverCrudSave('budgets', payload, id);
+    const d = (!srvRes.error && srvRes.data?.[0])
+      ? srvRes.data[0]
+      : await (async () => {
+          const { data, error } = id
+            ? await supabase.from('budgets').update(payload).eq('id', id).select().single()
+            : await supabase.from('budgets').insert(payload).select().single();
+          if (error) { logSupabaseError('saveBudget', error); throw error; }
+          return data;
+        })();
+    const mapped: Budget = {
+      id: d.id,
+      category: d.category,
+      limit: Number(d.limit_amount ?? d.limit ?? 0),
+      spent: Number(d.spent || 0),
+      created_at: d.created_at
+    };
+    notifyRealtimeMutation('budgets', id ? 'UPDATE' : 'INSERT', mapped);
+    return mapped;
   },
 
   async deleteBudget(id: number): Promise<boolean> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const srvDel = await serverCrudDelete('budgets', id);
-      if (srvDel) return true;
+    if (!(await serverCrudDelete('budgets', id))) {
       const { error } = await supabase.from('budgets').delete().eq('id', id);
-      if (error) throw error;
-      notifyRealtimeMutation('budgets', 'DELETE', { id });
-      return true;
-    } catch (err) {
-      logSupabaseError('deleteBudget', err, true);
-      throw err;
+      if (error) { logSupabaseError('deleteBudget', error); throw error; }
     }
+    notifyRealtimeMutation('budgets', 'DELETE', { id });
+    return true;
   },
 
-  // --- VENDORS ---
   async fetchVendors(options?: { limit?: number; offset?: number }): Promise<Vendor[]> {
-    if (!isSupabaseConfigured) return [];
-    const limit = resolveLimit('vendors', options?.limit);
-    const offset = resolveOffset(options?.offset);
-    return dedupeInflight<Vendor[]>(`vendors:${limit}:${offset}`, async () => {
-      try {
-        const { data, error } = await supabase
-          .from('vendors')
-          .select('*')
-          .range(offset, offset + limit - 1)
-          .order('id', { ascending: true });
-        if (error) {
-          logSupabaseError('fetchVendors', error);
-          return [];
-        }
-        queryBudget.recordRequest('vendors', (data || []).length);
-        return data as Vendor[];
-      } catch (err) {
-        logSupabaseError('fetchVendors', err, true);
-        return [];
-      }
+    const rows = await fetchTableWithFallback<Vendor>('vendors', {
+      limit: options?.limit,
+      offset: options?.offset,
+      orderCol: 'id',
+      orderAsc: true
     });
+    return rows || [];
   },
 
   async saveVendor(vendor: Partial<Vendor>): Promise<Vendor> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const id = vendor.id;
-      const payload = {
-        name: vendor.name,
-        phone: vendor.phone,
-        category: vendor.category
-      };
-      const srvRes = await serverCrudSave('vendors', payload, id);
-      if (!srvRes.error && srvRes.data && srvRes.data.length > 0) {
-        return srvRes.data[0] as Vendor;
-      }
-      const { data, error } = id
-        ? await supabase.from('vendors').update(payload).eq('id', id).select().single()
-        : await supabase.from('vendors').insert(payload).select().single();
-      if (error) {
-        logSupabaseError('saveVendor', error);
-        throw error;
-      }
-      notifyRealtimeMutation('vendors', id ? 'UPDATE' : 'INSERT', data);
-      return data as Vendor;
-    } catch (err) {
-      logSupabaseError('saveVendor', err, true);
-      throw err;
-    }
+    const id = vendor.id;
+    const payload = { name: vendor.name, phone: vendor.phone, category: vendor.category };
+    const srvRes = await serverCrudSave('vendors', payload, id);
+    const data = (!srvRes.error && srvRes.data?.[0])
+      ? (srvRes.data[0] as Vendor)
+      : await (async () => {
+          const { data: row, error } = id
+            ? await supabase.from('vendors').update(payload).eq('id', id).select().single()
+            : await supabase.from('vendors').insert(payload).select().single();
+          if (error) { logSupabaseError('saveVendor', error); throw error; }
+          return row as Vendor;
+        })();
+    notifyRealtimeMutation('vendors', id ? 'UPDATE' : 'INSERT', data);
+    return data;
   },
 
   async deleteVendor(id: number): Promise<boolean> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const srvDel = await serverCrudDelete('vendors', id);
-      if (srvDel) return true;
+    if (!(await serverCrudDelete('vendors', id))) {
       const { error } = await supabase.from('vendors').delete().eq('id', id);
-      if (error) throw error;
-      notifyRealtimeMutation('vendors', 'DELETE', { id });
-      return true;
-    } catch (err) {
-      logSupabaseError('deleteVendor', err, true);
-      throw err;
+      if (error) { logSupabaseError('deleteVendor', error); throw error; }
     }
+    notifyRealtimeMutation('vendors', 'DELETE', { id });
+    return true;
   },
 
-  // --- PURCHASE ORDERS ---
   async fetchPurchaseOrders(options?: { limit?: number; offset?: number }): Promise<PurchaseOrder[]> {
-    if (!isSupabaseConfigured) return [];
-    const limit = resolveLimit('purchase_orders', options?.limit);
-    const offset = resolveOffset(options?.offset);
-    return dedupeInflight<PurchaseOrder[]>(`purchase_orders:${limit}:${offset}`, async () => {
-      try {
-        const { data, error } = await supabase
-          .from('purchase_orders')
-          .select('*')
-          .range(offset, offset + limit - 1)
-          .order('id', { ascending: false });
-        if (error) {
-          logSupabaseError('fetchPurchaseOrders', error);
-          return [];
-        }
-        queryBudget.recordRequest('purchase_orders', (data || []).length);
-        return data as PurchaseOrder[];
-      } catch (err) {
-        logSupabaseError('fetchPurchaseOrders', err, true);
-        return [];
-      }
+    const rows = await fetchTableWithFallback<PurchaseOrder>('purchase_orders', {
+      limit: options?.limit,
+      offset: options?.offset,
+      orderCol: 'id',
+      orderAsc: false
     });
+    return rows || [];
   },
 
   async savePurchaseOrder(po: Partial<PurchaseOrder>): Promise<PurchaseOrder> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const id = po.id;
-      const payload = {
-        vendor: po.vendor,
-        items: po.items,
-        amount: po.amount,
-        status: po.status,
-        date: po.date
-      };
-      const srvRes = await serverCrudSave('purchase_orders', payload, id);
-      if (!srvRes.error && srvRes.data && srvRes.data.length > 0) {
-        return srvRes.data[0] as PurchaseOrder;
-      }
-      const { data, error } = id
-        ? await supabase.from('purchase_orders').update(payload).eq('id', id).select().single()
-        : await supabase.from('purchase_orders').insert(payload).select().single();
-      if (error) {
-        logSupabaseError('savePurchaseOrder', error);
-        throw error;
-      }
-      notifyRealtimeMutation('purchase_orders', id ? 'UPDATE' : 'INSERT', data);
-      return data as PurchaseOrder;
-    } catch (err) {
-      logSupabaseError('savePurchaseOrder', err, true);
-      throw err;
-    }
+    const id = po.id;
+    const payload = { vendor: po.vendor, items: po.items, amount: po.amount, status: po.status, date: po.date };
+    const srvRes = await serverCrudSave('purchase_orders', payload, id);
+    const data = (!srvRes.error && srvRes.data?.[0])
+      ? (srvRes.data[0] as PurchaseOrder)
+      : await (async () => {
+          const { data: row, error } = id
+            ? await supabase.from('purchase_orders').update(payload).eq('id', id).select().single()
+            : await supabase.from('purchase_orders').insert(payload).select().single();
+          if (error) { logSupabaseError('savePurchaseOrder', error); throw error; }
+          return row as PurchaseOrder;
+        })();
+    notifyRealtimeMutation('purchase_orders', id ? 'UPDATE' : 'INSERT', data);
+    return data;
   },
 
   async deletePurchaseOrder(id: number): Promise<boolean> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const srvDel = await serverCrudDelete('purchase_orders', id);
-      if (srvDel) return true;
+    if (!(await serverCrudDelete('purchase_orders', id))) {
       const { error } = await supabase.from('purchase_orders').delete().eq('id', id);
-      if (error) throw error;
-      notifyRealtimeMutation('purchase_orders', 'DELETE', { id });
-      return true;
-    } catch (err) {
-      logSupabaseError('deletePurchaseOrder', err, true);
-      throw err;
+      if (error) { logSupabaseError('deletePurchaseOrder', error); throw error; }
     }
+    notifyRealtimeMutation('purchase_orders', 'DELETE', { id });
+    return true;
   },
 
-  // --- INVENTORY ITEMS ---
   async fetchInventoryItems(options?: { limit?: number; offset?: number }): Promise<InventoryItem[]> {
-    if (!isSupabaseConfigured) return [];
-    const limit = resolveLimit('inventory_items', options?.limit);
-    const offset = resolveOffset(options?.offset);
-    return dedupeInflight<InventoryItem[]>(`inventory_items:${limit}:${offset}`, async () => {
-      try {
-        const { data, error } = await supabase
-          .from('inventory_items')
-          .select('*')
-          .range(offset, offset + limit - 1)
-          .order('id', { ascending: true });
-        if (error) {
-          logSupabaseError('fetchInventoryItems', error);
-          return [];
-        }
-        queryBudget.recordRequest('inventory_items', (data || []).length);
-        return (data || []).map((item: any) => ({
-          id: item.id,
-          name: item.name,
-          stock: Number(item.stock),
-          unit: item.unit,
-          minStock: Number(item.min_stock),
-          category: item.category,
-          created_at: item.created_at
-        }));
-      } catch (err) {
-        logSupabaseError('fetchInventoryItems', err, true);
-        return [];
-      }
+    const rows = await fetchTableWithFallback<any>('inventory_items', {
+      limit: options?.limit,
+      offset: options?.offset,
+      orderCol: 'id',
+      orderAsc: true
     });
+    return (rows || []).map((item: any) => ({
+      id: item.id,
+      name: item.name,
+      stock: Number(item.stock ?? 0),
+      unit: item.unit,
+      minStock: Number(item.min_stock ?? item.minStock ?? 5),
+      category: item.category,
+      created_at: item.created_at
+    }));
   },
 
   async saveInventoryItem(item: Partial<InventoryItem>): Promise<InventoryItem> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const id = item.id;
-      const payload = {
-        name: item.name,
-        stock: item.stock,
-        unit: item.unit,
-        min_stock: item.minStock,
-        category: item.category
-      };
-      const srvRes = await serverCrudSave('inventory_items', payload, id);
-      if (!srvRes.error && srvRes.data && srvRes.data.length > 0) {
-        const d = srvRes.data[0];
-        return {
-          id: d.id,
-          name: d.name,
-          stock: Number(d.stock),
-          unit: d.unit,
-          minStock: Number(d.min_stock),
-          category: d.category,
-          created_at: d.created_at
-        };
-      }
-      const { data, error } = id
-        ? await supabase.from('inventory_items').update(payload).eq('id', id).select().single()
-        : await supabase.from('inventory_items').insert(payload).select().single();
-      if (error) {
-        logSupabaseError('saveInventoryItem', error);
-        throw error;
-      }
-      notifyRealtimeMutation('inventory_items', id ? 'UPDATE' : 'INSERT', data);
-      return {
-        id: data.id,
-        name: data.name,
-        stock: Number(data.stock),
-        unit: data.unit,
-        minStock: Number(data.min_stock),
-        category: data.category,
-        created_at: data.created_at
-      };
-    } catch (err) {
-      logSupabaseError('saveInventoryItem', err, true);
-      throw err;
-    }
+    const id = item.id;
+    const payload = {
+      name: item.name,
+      stock: item.stock,
+      unit: item.unit,
+      min_stock: item.minStock,
+      category: item.category
+    };
+    const srvRes = await serverCrudSave('inventory_items', payload, id);
+    const d = (!srvRes.error && srvRes.data?.[0])
+      ? srvRes.data[0]
+      : await (async () => {
+          const { data, error } = id
+            ? await supabase.from('inventory_items').update(payload).eq('id', id).select().single()
+            : await supabase.from('inventory_items').insert(payload).select().single();
+          if (error) { logSupabaseError('saveInventoryItem', error); throw error; }
+          return data;
+        })();
+    const mapped: InventoryItem = {
+      id: d.id,
+      name: d.name,
+      stock: Number(d.stock ?? 0),
+      unit: d.unit,
+      minStock: Number(d.min_stock ?? d.minStock ?? 5),
+      category: d.category,
+      created_at: d.created_at
+    };
+    notifyRealtimeMutation('inventory_items', id ? 'UPDATE' : 'INSERT', mapped);
+    return mapped;
   },
 
   async deleteInventoryItem(id: number): Promise<boolean> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const srvDel = await serverCrudDelete('inventory_items', id);
-      if (srvDel) return true;
+    if (!(await serverCrudDelete('inventory_items', id))) {
       const { error } = await supabase.from('inventory_items').delete().eq('id', id);
-      if (error) throw error;
-      notifyRealtimeMutation('inventory_items', 'DELETE', { id });
-      return true;
-    } catch (err) {
-      logSupabaseError('deleteInventoryItem', err, true);
-      throw err;
+      if (error) { logSupabaseError('deleteInventoryItem', error); throw error; }
     }
+    notifyRealtimeMutation('inventory_items', 'DELETE', { id });
+    return true;
   },
 
-  // --- BANK STATEMENT ITEMS ---
   async fetchBankStatementItems(options?: { limit?: number; offset?: number }): Promise<BankStatementItem[]> {
-    if (!isSupabaseConfigured) return [];
-    const limit = resolveLimit('bank_statement_items', options?.limit);
-    const offset = resolveOffset(options?.offset);
-    return dedupeInflight<BankStatementItem[]>(`bank_statement_items:${limit}:${offset}`, async () => {
-      try {
-        const { data, error } = await supabase
-          .from('bank_statement_items')
-          .select('*')
-          .range(offset, offset + limit - 1)
-          .order('id', { ascending: true });
-        if (error) {
-          logSupabaseError('fetchBankStatementItems', error);
-          return [];
-        }
-        queryBudget.recordRequest('bank_statement_items', (data || []).length);
-        return (data || []).map((item: any) => ({
-          id: item.id,
-          date: item.date,
-          desc: item.desc,
-          amount: Number(item.amount),
-          type: item.type,
-          matched: item.matched,
-          matchedRef: item.matched_ref,
-          created_at: item.created_at
-        }));
-      } catch (err) {
-        logSupabaseError('fetchBankStatementItems', err, true);
-        return [];
-      }
+    const rows = await fetchTableWithFallback<any>('bank_statement_items', {
+      limit: options?.limit,
+      offset: options?.offset,
+      orderCol: 'id',
+      orderAsc: true
     });
+    return (rows || []).map((item: any) => ({
+      id: item.id,
+      date: item.date,
+      desc: item.desc,
+      amount: Number(item.amount ?? 0),
+      type: item.type,
+      matched: item.matched,
+      matchedRef: item.matched_ref ?? item.matchedRef,
+      created_at: item.created_at
+    }));
   },
 
   async saveBankStatementItem(stmt: Partial<BankStatementItem>): Promise<BankStatementItem> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const id = stmt.id;
-      const payload = {
-        date: stmt.date,
-        desc: stmt.desc,
-        amount: stmt.amount,
-        type: stmt.type,
-        matched: stmt.matched,
-        matched_ref: stmt.matchedRef
-      };
-      const srvRes = await serverCrudSave('bank_statement_items', payload, id);
-      if (!srvRes.error && srvRes.data && srvRes.data.length > 0) {
-        const d = srvRes.data[0];
-        return {
-          id: d.id,
-          date: d.date,
-          desc: d.desc,
-          amount: Number(d.amount),
-          type: d.type,
-          matched: d.matched,
-          matchedRef: d.matched_ref,
-          created_at: d.created_at
-        };
-      }
-      const { data, error } = id
-        ? await supabase.from('bank_statement_items').update(payload).eq('id', id).select().single()
-        : await supabase.from('bank_statement_items').insert(payload).select().single();
-      if (error) {
-        logSupabaseError('saveBankStatementItem', error);
-        throw error;
-      }
-      notifyRealtimeMutation('bank_statement_items', id ? 'UPDATE' : 'INSERT', data);
-      return {
-        id: data.id,
-        date: data.date,
-        desc: data.desc,
-        amount: Number(data.amount),
-        type: data.type,
-        matched: data.matched,
-        matchedRef: data.matched_ref,
-        created_at: data.created_at
-      };
-    } catch (err) {
-      logSupabaseError('saveBankStatementItem', err, true);
-      throw err;
-    }
+    const id = stmt.id;
+    const payload = {
+      date: stmt.date,
+      desc: stmt.desc,
+      amount: stmt.amount,
+      type: stmt.type,
+      matched: stmt.matched,
+      matched_ref: stmt.matchedRef
+    };
+    const srvRes = await serverCrudSave('bank_statement_items', payload, id);
+    const d = (!srvRes.error && srvRes.data?.[0])
+      ? srvRes.data[0]
+      : await (async () => {
+          const { data, error } = id
+            ? await supabase.from('bank_statement_items').update(payload).eq('id', id).select().single()
+            : await supabase.from('bank_statement_items').insert(payload).select().single();
+          if (error) { logSupabaseError('saveBankStatementItem', error); throw error; }
+          return data;
+        })();
+    const mapped: BankStatementItem = {
+      id: d.id,
+      date: d.date,
+      desc: d.desc,
+      amount: Number(d.amount ?? 0),
+      type: d.type,
+      matched: d.matched,
+      matchedRef: d.matched_ref ?? d.matchedRef,
+      created_at: d.created_at
+    };
+    notifyRealtimeMutation('bank_statement_items', id ? 'UPDATE' : 'INSERT', mapped);
+    return mapped;
   },
 
   async deleteBankStatementItem(id: number): Promise<boolean> {
     if (!isSupabaseConfigured) throw new Error('Supabase not configured');
-    try {
-      const srvDel = await serverCrudDelete('bank_statement_items', id);
-      if (srvDel) return true;
+    if (!(await serverCrudDelete('bank_statement_items', id))) {
       const { error } = await supabase.from('bank_statement_items').delete().eq('id', id);
-      if (error) throw error;
-      notifyRealtimeMutation('bank_statement_items', 'DELETE', { id });
-      return true;
-    } catch (err) {
-      logSupabaseError('deleteBankStatementItem', err, true);
-      throw err;
+      if (error) { logSupabaseError('deleteBankStatementItem', error); throw error; }
     }
+    notifyRealtimeMutation('bank_statement_items', 'DELETE', { id });
+    return true;
   },
 
   // --- MIDTRANS CLEARING & RECONCILIATION ---
