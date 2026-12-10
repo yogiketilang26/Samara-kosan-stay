@@ -1,5 +1,5 @@
 import React from 'react';
-import { Building2, Instagram, MapPin } from 'lucide-react';
+import { Instagram, MapPin } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const handleScrollTo = (id: string) => {
@@ -18,8 +18,12 @@ export const Footer: React.FC = () => {
         {/* Brand identity & Social section */}
         <div className="md:col-span-4 space-y-5">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-white">
-              <Building2 size={18} />
+            <div className="w-9 h-9 rounded-xl bg-white border border-slate-700 flex items-center justify-center overflow-hidden shadow-sm">
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_vwazqwvwazqwvwaz_a0e247df.jpeg"
+                alt="Samara Stay Logo"
+                className="w-full h-full object-contain p-0.5"
+              />
             </div>
             <span className="font-extrabold text-white font-display text-lg tracking-tight">SamaraStay</span>
           </div>

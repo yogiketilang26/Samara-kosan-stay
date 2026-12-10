@@ -135,9 +135,9 @@ export default function Navbar({ currentView, setView, onRefresh }: NavbarProps)
           <div className="flex items-center gap-2.5 sm:gap-3 cursor-pointer shrink-0" onClick={switchToUser}>
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white flex items-center justify-center text-[#2E6F40] select-none shadow-md border border-white/10 shrink-0 overflow-hidden">
               <img
-                src="/assets/aistudio/Gemini_Generated_Image_8t5yl98t5yl98t5y__1__d939f7ab.jpg"
+                src="/assets/aistudio/Gemini_Generated_Image_vwazqwvwazqwvwaz_a0e247df.jpeg"
                 alt="Samara Stay Logo"
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain p-0.5"
               />
             </div>
             <div>
