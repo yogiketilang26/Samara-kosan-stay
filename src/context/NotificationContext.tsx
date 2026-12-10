@@ -29,6 +29,16 @@ export interface ConfirmActionOptions {
 type ConfirmResolver = (options: ConfirmActionOptions) => Promise<boolean>;
 let globalConfirmResolver: ConfirmResolver | null = null;
 
+type PromptResolver = (message: string, defaultValue?: string) => Promise<string | null>;
+let globalPromptResolver: PromptResolver | null = null;
+
+export function promptAction(message: string, defaultValue = ''): Promise<string | null> {
+  if (globalPromptResolver) {
+    return globalPromptResolver(message, defaultValue);
+  }
+  return Promise.resolve(defaultValue || null);
+}
+
 export function confirmAction(messageOrOptions: string | ConfirmActionOptions): Promise<boolean> {
   const opts: ConfirmActionOptions =
     typeof messageOrOptions === 'string'
@@ -66,6 +76,7 @@ interface NotificationContextType {
   addToast: (toast: Omit<Toast, 'id' | 'timestamp'>) => void;
   removeToast: (id: string) => void;
   confirmAction: (messageOrOptions: string | ConfirmActionOptions) => Promise<boolean>;
+  promptAction: (message: string, defaultValue?: string) => Promise<string | null>;
 }
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
@@ -76,6 +87,11 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     options: ConfirmActionOptions;
     resolve: (confirmed: boolean) => void;
   } | null>(null);
+  const [activePrompt, setActivePrompt] = useState<{
+    message: string;
+    value: string;
+    resolve: (result: string | null) => void;
+  } | null>(null);
 
   useEffect(() => {
     globalConfirmResolver = (options: ConfirmActionOptions) => {
@@ -83,8 +99,14 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setActiveConfirm({ options, resolve });
       });
     };
+    globalPromptResolver = (message: string, defaultValue = '') => {
+      return new Promise<string | null>((resolve) => {
+        setActivePrompt({ message, value: defaultValue, resolve });
+      });
+    };
     return () => {
       globalConfirmResolver = null;
+      globalPromptResolver = null;
     };
   }, []);
 
@@ -92,6 +114,15 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setActiveConfirm((prev) => {
       if (prev) {
         prev.resolve(confirmed);
+      }
+      return null;
+    });
+  }, []);
+
+  const handlePromptSubmit = useCallback((submitted: boolean) => {
+    setActivePrompt((prev) => {
+      if (prev) {
+        prev.resolve(submitted ? prev.value : null);
       }
       return null;
     });
@@ -121,6 +152,28 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }, newToast.duration);
     }
   }, [removeToast]);
+
+  // Intercept window.alert so native browser alerts never block or fail inside preview iframes
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const originalAlert = window.alert;
+    window.alert = (rawMsg?: any) => {
+      const msg = String(rawMsg ?? '');
+      const lower = msg.toLowerCase();
+      const isErr = /gagal|\[x\]|error|ditolak|tidak valid|maksimal/.test(lower);
+      const isWarn = /harap|pilih minimal|\[!\]|peringatan|mohon tunggu/.test(lower);
+      const isSuccess = /sukses|berhasil|\[ok\]|terkirim|tersimpan|disetujui/.test(lower);
+      addToast({
+        title: isErr ? 'Peringatan Sistem' : isWarn ? 'Perhatian' : isSuccess ? 'Berhasil' : 'Informasi Sistem',
+        message: msg,
+        type: isErr ? 'error' : isWarn ? 'warning' : isSuccess ? 'success' : 'info',
+        duration: 5500
+      });
+    };
+    return () => {
+      window.alert = originalAlert;
+    };
+  }, [addToast]);
 
   // Real-time integration (Supabase + Local events)
   useEffect(() => {
@@ -302,7 +355,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [addToast]);
 
   return (
-    <NotificationContext.Provider value={{ toasts, addToast, removeToast, confirmAction }}>
+    <NotificationContext.Provider value={{ toasts, addToast, removeToast, confirmAction, promptAction }}>
       {children}
       <ToastContainer toasts={toasts} removeToast={removeToast} />
       <AnimatePresence>
@@ -367,6 +420,66 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   }`}
                 >
                   {activeConfirm.options.confirmLabel || 'Ya, Lanjutkan'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+        {activePrompt && (
+          <div
+            className="fixed inset-0 z-[100000] bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => handlePromptSubmit(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ duration: 0.16 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4 text-left font-sans"
+            >
+              <div className="space-y-1.5">
+                <h3 className="text-base font-extrabold text-[#3A444D] font-display tracking-tight">
+                  Input Data Sistem
+                </h3>
+                <p className="text-xs text-[#64748B] leading-relaxed whitespace-pre-line font-medium">
+                  {activePrompt.message}
+                </p>
+              </div>
+
+              <input
+                type="text"
+                autoFocus
+                value={activePrompt.value}
+                onChange={(e) =>
+                  setActivePrompt((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handlePromptSubmit(true);
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    handlePromptSubmit(false);
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-900 outline-none focus:border-[#2E6F40] focus:ring-2 focus:ring-emerald-500/20"
+              />
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => handlePromptSubmit(false)}
+                  className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#64748B] bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePromptSubmit(true)}
+                  className="px-5 py-2.5 rounded-xl text-xs font-extrabold text-white bg-[#2E6F40] hover:bg-emerald-700 shadow-md transition-all cursor-pointer"
+                >
+                  Simpan
                 </button>
               </div>
             </motion.div>

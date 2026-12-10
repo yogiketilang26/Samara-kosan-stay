@@ -38,7 +38,7 @@ import { egressGuard } from '../lib/egressGuard';
 import { can, canManageRole, canAssignProperty, canAccessProperty, maskNik, UserRole } from '../lib/permissions';
 import { formatRupiah } from '../utils/formatCurrency';
 import { calculateLeaseRemaining, getRoomLeaseStatus } from '../utils/leaseDuration';
-import { confirmAction } from '../context/NotificationContext';
+import { confirmAction, promptAction } from '../context/NotificationContext';
 import { ProcurementInventoryPanel } from '../components/admin/ProcurementInventoryPanel';
 import { TaxAndCompliancePanel } from '../components/admin/TaxAndCompliancePanel';
 import {
@@ -4219,7 +4219,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
                    <button 
                      onClick={async () => {
                        try {
-                         const targetEmail = prompt("Masukkan email penerima tes invoice:", "yogiketilang33@gmail.com");
+                         const targetEmail = await promptAction("Masukkan email penerima tes invoice:", "yogiketilang33@gmail.com");
                          if (!targetEmail) return;
                          
                          alert("Mengirim email uji coba invoice via MailerSend... Mohon tunggu.");
@@ -4999,7 +4999,7 @@ ALTER TABLE rooms DISABLE ROW LEVEL SECURITY;`}
 
                             <button
                               onClick={async () => {
-                                const csvInput = prompt(
+                                const csvInput = await promptAction(
                                   "Paste baris mutasi bank (Format per baris: TANGGAL,DESKRIPSI,NOMINAL,DEBIT/CREDIT):\nContoh:\n2026-08-12,MDR SETTLEMENT MIDTRANS #INV-1002,1500000,credit"
                                 );
                                 if (!csvInput) return;

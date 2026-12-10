@@ -4,7 +4,7 @@ import { Budget, InventoryItem, PurchaseOrder, Vendor } from '../../types';
 import { database } from '../../lib/supabase';
 import { todayJakarta } from '../../lib/dateUtils';
 import { formatRupiah } from '../../utils/formatCurrency';
-import { confirmAction } from '../../context/NotificationContext';
+import { confirmAction, promptAction } from '../../context/NotificationContext';
 
 export interface ExpenseFormState {
   category: string;
@@ -321,11 +321,11 @@ export const ProcurementInventoryPanel: React.FC<ProcurementInventoryPanelProps>
             <button
               type="button"
               onClick={async () => {
-                const name = prompt('Nama barang inventaris baru (contoh: Bohlam LED 12W):');
+                const name = await promptAction('Nama barang inventaris baru (contoh: Bohlam LED 12W):');
                 if (!name || !name.trim()) return;
-                const category = prompt('Kategori barang:', 'Listrik & Fasilitas') || 'Amenities';
-                const stock = Number(prompt('Stok awal:', '10') || 10);
-                const unit = prompt('Satuan (Pcs / Botol / Set):', 'Pcs') || 'Pcs';
+                const category = (await promptAction('Kategori barang:', 'Listrik & Fasilitas')) || 'Amenities';
+                const stock = Number((await promptAction('Stok awal:', '10')) || 10);
+                const unit = (await promptAction('Satuan (Pcs / Botol / Set):', 'Pcs')) || 'Pcs';
                 try {
                   const saved = await database.saveInventoryItem({
                     name: name.trim(),
@@ -376,7 +376,7 @@ export const ProcurementInventoryPanel: React.FC<ProcurementInventoryPanelProps>
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={async () => {
-                        const rawAdjustment = prompt(
+                        const rawAdjustment = await promptAction(
                           `Stock Opname untuk ${item.name}. Masukkan stock real sekarang:`,
                           item.stock.toString()
                         );
@@ -456,10 +456,10 @@ export const ProcurementInventoryPanel: React.FC<ProcurementInventoryPanelProps>
             <button
               type="button"
               onClick={async () => {
-                const name = prompt('Nama vendor / rekanan baru:');
+                const name = await promptAction('Nama vendor / rekanan baru:');
                 if (!name || !name.trim()) return;
-                const category = prompt('Kategori layanan vendor:', 'Maintenance & AC') || 'Umum';
-                const phone = prompt('Nomor telepon / WhatsApp vendor:', '081200000000') || '-';
+                const category = (await promptAction('Kategori layanan vendor:', 'Maintenance & AC')) || 'Umum';
+                const phone = (await promptAction('Nomor telepon / WhatsApp vendor:', '081200000000')) || '-';
                 try {
                   const saved = await database.saveVendor({
                     name: name.trim(),

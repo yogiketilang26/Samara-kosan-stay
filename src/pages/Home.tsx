@@ -23,7 +23,6 @@ import {
   MessageSquare, Mail, ExternalLink, Globe, Languages
 } from 'lucide-react';
 import PremiumSearchFilter from '../components/premium/PremiumSearchFilter';
-import PremiumRoomGrid from '../components/premium/PremiumRoomGrid';
 import PropertyMapView from '../components/map/PropertyMapView';
 import { PropertyNearbyPlaces } from '../components/property/PropertyNearbyPlaces';
 import { sanitizePropertyCoordinates, isValidCoordinate } from '../utils/mapCoordinates';
