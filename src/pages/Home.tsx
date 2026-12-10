@@ -3365,7 +3365,7 @@ export default function Home({}: HomeProps) {
             </div>
 
             {/* Sisi Kanan: Peta Interaktif (Interactive Stylized Map) (col-span-5) */}
-            <div className="lg:col-span-5 bg-white border border-brand-beige rounded-3xl p-4 overflow-hidden relative flex flex-col justify-between shadow-sm min-h-[300px] h-fit lg:h-[70vh] select-none text-brand-primary">
+            <div className="lg:col-span-5 bg-white border border-brand-beige rounded-3xl p-4 overflow-hidden relative flex flex-col justify-between shadow-sm min-h-75 h-fit lg:h-[70vh] select-none text-brand-primary">
               
               {/* Map header */}
               <div className="bg-[#F8F9FA] border border-brand-beige p-2.5 rounded-xl flex items-center justify-between text-[10px] font-mono z-10">
@@ -3377,12 +3377,12 @@ export default function Home({}: HomeProps) {
               </div>
 
               {/* Styled Visual Map: Leaflet Interactive Map */}
-              <div className="flex-1 relative rounded-2xl overflow-hidden border border-brand-beige my-3 min-h-[320px] bg-slate-100 z-10">
-                <div id="leaflet-map-container" className="w-full h-full min-h-[320px] absolute inset-0"></div>
+              <div className="flex-1 relative rounded-2xl overflow-hidden border border-brand-beige my-3 min-h-80 bg-slate-100 z-10">
+                <div id="leaflet-map-container" className="w-full h-full min-h-80 absolute inset-0"></div>
 
                 {/* Selected Map Property Bubble popup overlay */}
                 {selectedMapProperty && (
-                  <div className="absolute bottom-3 left-3 right-3 bg-slate-950/95 border border-slate-800 rounded-xl p-3 shadow-2xl flex gap-3 z-[1000] animate-fade-in-up backdrop-blur-md">
+                  <div className="absolute bottom-3 left-3 right-3 bg-slate-950/95 border border-slate-800 rounded-xl p-3 shadow-2xl flex gap-3 z-1000 animate-fade-in-up backdrop-blur-md">
                     <img 
                       src={selectedMapProperty.image_url || "https://images.unsplash.com/photo-1522771739844-6a9f6d5f14af?auto=format&fit=crop&w=150&q=80"}
                       alt={selectedMapProperty.name}
@@ -3937,7 +3937,7 @@ export default function Home({}: HomeProps) {
             <BookingForm 
               property={activeProperty}
               room={activeRoom}
-              checkoutFlow={checkoutFlow}
+              checkoutFlow={checkoutFlow === 'none' ? 'monthly' : checkoutFlow}
               couponInput={couponInput}
               setCouponInput={setCouponInput}
               onApplyCoupon={handleApplyCoupon}
