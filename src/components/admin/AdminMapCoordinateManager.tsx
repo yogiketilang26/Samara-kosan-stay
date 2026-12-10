@@ -1383,12 +1383,12 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
             </div>
 
             {/* Leaflet Map DOM Container */}
-            <div className="relative w-full h-[460px] rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
+            <div className="relative w-full h-115 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
               <div ref={mapContainerRef} className="w-full h-full z-10" />
 
               {/* Error Banner */}
               {mapTileError && (
-                <div className="absolute top-3 left-3 right-3 z-[500] bg-rose-600/90 text-white text-xs p-2.5 rounded-xl shadow-lg flex items-center gap-2">
+                <div className="absolute top-3 left-3 right-3 z-500 bg-rose-600/90 text-white text-xs p-2.5 rounded-xl shadow-lg flex items-center gap-2">
                   <AlertCircle size={14} className="shrink-0" />
                   <span className="flex-1">{mapTileError}</span>
                   <button onClick={() => setMapTileError(null)} className="text-white font-bold">✕</button>
@@ -1396,7 +1396,7 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
               )}
 
               {/* Interactive Helper Overlay */}
-              <div className="absolute bottom-3 right-3 z-[400] bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[10px] font-mono shadow-md backdrop-blur-xs flex items-center gap-2">
+              <div className="absolute bottom-3 right-3 z-400 bg-slate-900/85 text-white px-3 py-1.5 rounded-xl text-[10px] font-mono shadow-md backdrop-blur-xs flex items-center gap-2">
                 <span>Lat: {propLat.toFixed(6)}, Lng: {propLng.toFixed(6)}</span>
               </div>
             </div>
@@ -2034,7 +2034,7 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
       {/* DELETE AMENITY CONFIRMATION MODAL */}
       {/* ==================================================== */}
       {amenityToDelete && (
-        <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-9999 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl p-6 space-y-4 border border-rose-100 animate-scale-up">
             <div className="flex items-start gap-3">
               <div className="p-3 bg-rose-100 text-rose-600 rounded-xl">
@@ -2091,7 +2091,7 @@ export const AdminMapCoordinateManager: React.FC<AdminMapCoordinateManagerProps>
       {/* OPENSTREETMAP SCAN & IMPORT MODAL */}
       {/* ==================================================== */}
       {showOsmScanModal && (
-        <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-9999 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[85vh] shadow-2xl flex flex-col overflow-hidden border border-slate-200 animate-scale-up">
             
             {/* Modal Header */}
